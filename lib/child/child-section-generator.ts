@@ -105,6 +105,7 @@ ${JSON.stringify(args.recent.slice(-10))}
 - life_scenes, parent_actions, scripts, reframe 필드는 content_html에 실제로 들어간 문장이나 문구를 그대로 추출해 반환한다. 검수용 배열에만 따로 적고 본문에서 빠뜨리면 실패다.
 - 모든 SECTION에 strength reframe을 하나 둔다.
 - 같은 조언을 반복해서 분량을 채우지 않는다.
+- 쉬운 부모 언어 최우선: 어려운 명리 용어(식상·편인·겁재·합충 등)를 한 문장에 2개 이상 줄줄이 나열하지 말고, 핵심 근거 1~2개만 사주를 전혀 모르는 부모도 단번에 이해할 따뜻하고 생생한 양육·심리 언어로 풀어 쓴다. 입력되지 않은 이름 환각, 영단어 혼용, '느낄 있습니다'·'돕음' 같은 한국어 오타를 절대 금지한다.
 - content_html은 읽는 흐름 안에서 <p>, <p class="lead">, <div class="subtitle">, <div class="subhead">, <div class="emph">, <table>, <ul class="check">, <blockquote> 등을 필요할 때만 사용한다.
 - 표가 필요한 SECTION은 표가 고객의 이해를 돕는 구조여야 한다. 원시 사주값만 나열한 검산표는 허용하지 않는다.
 

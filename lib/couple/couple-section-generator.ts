@@ -17,8 +17,9 @@ export function coupleSectionSchema(sectionNo:number) {
 }
 
 export function buildCoupleSectionGenerationPrompt(args:{spec:ReportSectionSpec;plan:any;calcSubset:any;narrative:any;question:string;recent:any[];previousCandidate?:any;issues?:string[]}){
+const isAdult19 = /19금|속궁합|스킨십|밤의\s*케미/.test(String(args.question || ""));
 let prompt=`
-당신은 유료 커플·부부 궁합 심층 리포트의 전문 해설가이자 편집자입니다.
+당신은 ${isAdult19 ? "19+ 성인 전용 은밀한 속궁합·치명적 애정 본능 심층 리포트" : "유료 커플·부부 궁합 심층 리포트"}의 전문 해설가이자 편집자입니다.
 아래 설계도를 바탕으로 두 사람이 실제로 읽는 완성 본문을 작성하세요.
 
 [SECTION]
@@ -69,6 +70,9 @@ ${args.spec.section_no===41 ? '- 필수: 서로 다른 상황의 대화문 최�
 - 특히 '관계 점검 질문', '이 SECTION의 판단 기준', '유지/조정/경고', '실제 생활에서 더 깊게 보면', '관계 구조를 생활로 번역하면' 같은 반복 템플릿 제목·박스를 만들지 않는다.
 - 분량 확장은 새 편집장치가 아니라 해당 SECTION 고유의 새로운 해석·생활 장면·A/B 관점·의사결정 기준·복구 행동을 본문 안에서 자연스럽게 추가하는 방식으로만 한다.
 - HTML은 기본 MD에 있는 표현 방식에 맞춰 <p>, <p class="lead">, <div class="subhead">, <table>, <ul class="check">, <blockquote> 중심으로만 쓴다. <div class="emph">는 원래 MD의 강조문에 해당할 때만 제한적으로 쓴다.
+- 맛깔스러운 한국어 문체와 무오타 원칙: '느낄 있습니다', '할 있습니다', '돕음' 같은 한국어 조사·의존명사 누락 오타와 영단어 혼용, 입력되지 않은 이름 환각을 절대 금지한다. '따라서·그러므로·중요합니다·할 수 있습니다' 같은 보고서 상투어는 섹션당 2회 이하로 줄이고, 두 사람의 숨은 심리를 생생하게 짚어 주는 매끄럽고 읽는 맛 나는 문장으로 쓴다.
+- 쉬운 일상 언어 최우선 (어려운 용어 나열 금지): 사주 전문 용어(일간·일지·십성·합충형파해·지장간 등)를 한 문장에 2개 이상 줄줄이 나열하지 않는다. 핵심 근거 1~2개만 사주를 전혀 모르는 독자도 단번에 이해할 일상 심리·감정·행동 언어로 풀고, 나머지는 두 사람 사이에서 실제로 벌어지는 디테일한 표정·상황·감정선·실전 대화로 채운다.
+${isAdult19 ? `- [19+ 성인 속궁합 톤 유지]: 품격 있으면서도 설레고 아찔한 성인 연애·친밀감 문체를 유지한다. 단조로운 가사/집안일 나열보다 두 사람의 스킨십 온도, 눈빛과 촉감의 반응 속도, 밤의 주도권, 질투와 소유욕의 결, 상대를 다시 설레게 만드는 은밀한 표현과 스킨십·대화 장면을 자연스럽게 녹여 낸다.` : ""}
 
 반드시 JSON 스키마에 맞춰 답하세요.`;
 if(args.previousCandidate) prompt+=`\n\n[이전 초안 — 실패 이유를 해결해 전면 재작성]\n실패 이유: ${(args.issues||[]).join(", ")}\n${JSON.stringify(args.previousCandidate)}`;

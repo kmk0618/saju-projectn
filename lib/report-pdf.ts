@@ -33,7 +33,11 @@ function cleanContentHtml(html: string | null) {
     .replace(/<embed[^>]*>/gi, "")
     .replace(/\son\w+\s*=\s*"[^"]*"/gi, "")
     .replace(/\son\w+\s*=\s*'[^']*'/gi, "")
-    .replace(/javascript\s*:/gi, "");
+    .replace(/javascript\s*:/gi, "")
+    .replace(/([가-힣]*[ㄹ을])\s+있습니다/g, "$1 수 있습니다")
+    .replace(/돕음/g, "도움")
+    .replace(/valuable한/gi, "든든한")
+    .replace(/chapter\s*1의/gi, "앞선 챕터의");
 }
 
 function editorialSupplement(row: SectionRow) {
@@ -154,8 +158,38 @@ export function buildReportHtml(args: {
 
   const isChild = reportCategory === "child";
   const isCouple = reportCategory === "couple";
-  const prologueTitle = narrative?.core_thesis || (isChild ? "아이를 이해하는 언어부터 바꿉니다" : isCouple ? "두 사람이 다른 이유를 알면, 싸움의 의미도 달라집니다" : "타고난 구조를 이해하면, 지금의 선택이 훨씬 선명해집니다");
-  const prologueBody = narrative?.current_question_thesis || (isChild ? "이 리포트는 아이를 한 문장으로 규정하지 않습니다. 아이가 어떤 자극을 세밀하게 느끼고, 어떤 조건에서 회복하며, 표현과 학습이 어떻게 살아나는지를 살펴보고 부모가 오늘 할 수 있는 행동으로 연결합니다." : isCouple ? "이 리포트는 두 사람 중 누가 더 맞는 사람인지 판정하지 않습니다. 서로에게 왜 끌리는지, 같은 차이가 언제 갈등이 되는지, 그 갈등이 어떤 순서로 커지고 어떤 말과 행동으로 다시 회복되는지를 두 사람의 실제 구조와 생활 장면을 연결해 살펴봅니다." : "이 리포트는 사주 원국을 먼저 구조적으로 읽고, 그 구조가 일·돈·관계·현재 흐름에서 어떻게 나타나는지 연결한 뒤 마지막에 지금의 질문에 직접 답합니다.");
+  const isAdult19 =
+    isCouple &&
+    (input?.report_theme === "adult-19" ||
+      /19금|속궁합|스킨십/.test(String(title || "") + " " + String(question || "")));
+
+  const effectiveTitle = isAdult19 ? "19금 사주 · 은밀한 속궁합 & 치명적 애정 본능" : title;
+  const effectiveSubtitle = isAdult19
+    ? "두 사람의 도화·홍염·일지 교차와 스킨십 온도, 밤의 주도권, 다시 설레게 만드는 은밀한 대화까지 담은 19+ 심층 속궁합 리포트"
+    : subtitle || "원국 구조부터 현재 흐름과 실행 전략까지 연결한 개인맞춤 종합 인생 리포트";
+
+  const prologueTitle =
+    narrative?.core_thesis ||
+    (isChild
+      ? "아이를 이해하는 언어부터 바꿉니다"
+      : isAdult19
+        ? "서로를 가장 뜨겁게 만드는 본능의 결을 읽으면, 관계의 온도가 완전히 달라집니다"
+        : isCouple
+          ? "두 사람이 다른 이유를 알면, 싸움의 의미도 달라집니다"
+          : "타고난 구조를 이해하면, 지금의 선택이 훨씬 선명해집니다");
+
+  // Keep Page 2 (Prologue) distinct from Page 3 (Current Question Summary) — NEVER duplicate current_question_thesis!
+  const prologueBody = isChild
+    ? "이 리포트는 아이를 한 문장으로 규정하지 않습니다. 아이가 어떤 자극을 세밀하게 느끼고, 어떤 조건에서 회복하며, 표현과 학습이 어떻게 살아나는지를 살펴보고 부모가 오늘 바로 실천할 수 있는 말과 환경으로 연결합니다."
+    : isAdult19
+      ? narrative?.attraction_axis ||
+        "이 리포트는 겉으로 드러나는 성격 궁합을 넘어, 두 사람만이 아는 밤의 온도와 스킨십 리듬, 질투가 올라오는 숨은 지점, 그리고 상대를 다시 무장해제시키는 결정적 유혹 포인트까지 실제 원국 교차로 정밀하게 풀어냅니다."
+      : isCouple
+        ? narrative?.attraction_axis ||
+          "이 리포트는 두 사람 중 누가 더 맞는 사람인지 판정하지 않습니다. 서로에게 왜 끌리는지, 같은 차이가 언제 갈등이 되는지, 그 갈등이 어떤 순서로 커지고 어떤 말과 행동으로 다시 회복되는지를 두 사람의 실제 구조와 생활 장면을 연결해 살펴봅니다."
+        : Array.isArray(narrative?.strengths) && narrative.strengths.length > 0
+          ? `이 리포트는 타고난 사주 원국의 기운을 뼈대로 삼아, ${narrative.strengths[0]} 같은 강점이 현실의 선택과 재물·관계·시기 흐름에서 어떻게 빛나고 어디서 주의가 필요한지 입체적으로 연결합니다.`
+          : "이 리포트는 사주 원국을 먼저 구조적으로 읽고, 그 구조가 일·돈·관계·현재 흐름에서 어떻게 나타나는지 연결한 뒤 마지막에 지금의 질문에 직접 답합니다.";
 
   return `<!doctype html>
 <html lang="ko">
@@ -185,19 +219,23 @@ body{font-family:"Noto Serif CJK KR","Noto Serif KR","Batang",serif;color:#17171
 .report-couple .content blockquote{background:#f2eee5;border-left:1mm solid #c9a962}
 .report-couple .content .emph{background:#f2eee5;border:0;border-left:1mm solid #c9a962;border-radius:0;font-weight:600}
 .report-couple .supplementCheck,.report-couple .dataTableWrap{display:none!important}
+.report-adult .cover{background:linear-gradient(155deg,#240812 0%,#12070c 60%,#0d0a0f 100%)}
+.report-adult .brand{color:#fda4af}
+.report-adult .coverInfo{border-color:#7f1d3a}
+.report-adult .coverInfo b{color:#fda4af}
 </style>
 </head>
-<body class="${isCouple ? "report-couple" : isChild ? "report-child" : "report-life"}">
+<body class="${isAdult19 ? "report-couple report-adult" : isCouple ? "report-couple" : isChild ? "report-child" : "report-life"}">
 <section class="cover">
-  <div class="brand">나의사주 · PERSONAL REPORT</div>
-  <h1>${esc(title)}</h1>
-  <div class="sub">${esc(subtitle || "원국 구조부터 현재 흐름과 실행 전략까지 연결한 개인맞춤 종합 인생 리포트")}</div>
+  <div class="brand">${isAdult19 ? "나의사주 · 19+ ADULT CHEMISTRY REPORT" : "나의사주 · PERSONAL REPORT"}</div>
+  <h1>${esc(effectiveTitle)}</h1>
+  <div class="sub">${esc(effectiveSubtitle)}</div>
   <div class="coverInfo"><b>REPORT FOR</b><br>${isCouple ? `${birthLine ? `A · ${esc(birthLine)}` : "A · 첫 번째 사람"}${partnerBirthLine ? `<br>B · ${esc(partnerBirthLine)}` : "<br>B · 두 번째 사람"}` : (birthLine ? esc(birthLine) : "개인 맞춤 분석")}${question ? `<br><br><b>CURRENT QUESTION</b><br>${esc(question)}` : ""}</div>
   <div class="coverMeta">${generatedAt ? `생성일 ${esc(generatedAt)} · ` : ""}나의사주 PERSONAL REPORT</div>
 </section>
-<section class="prologue"><div class="eyebrow">PROLOGUE</div><div class="pageTitle">프롤로그</div><h1>${esc(prologueTitle)}</h1><p>${esc(prologueBody)}</p><p>${esc(isChild ? "아이를 한 문장으로 규정하지 않고, 실제 생활에서 부모가 관찰하고 바꿀 수 있는 말·환경·루틴으로 이어서 봅니다." : isCouple ? "관계의 차이를 결함으로 고치는 대신, 서로 다른 방식이 한 팀의 역할이 되도록 실제 대화와 생활 규칙까지 이어서 봅니다." : "좋은 시기를 기다리는 데서 끝나지 않고, 그 흐름이 실제 선택과 결과로 남도록 무엇을 준비해야 하는지까지 이어서 봅니다.")}</p></section>
-<section class="questionPage"><div class="eyebrow">${isChild ? "PARENT QUESTION" : isCouple ? "COUPLE QUESTION" : "CURRENT LIFE QUESTION"}</div><h1>${isChild ? "부모의 질문" : isCouple ? "두 사람의 질문" : "현재 고민 요약"}</h1><div class="questionCard">${esc(question || (isChild ? "우리 아이를 어떻게 이해하고 키워야 할까요?" : isCouple ? "우리는 왜 끌리고 왜 부딪히며, 어떻게 하면 오래 잘 지낼 수 있을까요?" : "지금의 인생 흐름과 앞으로의 방향이 궁금합니다."))}</div><p>${esc(narrative?.current_question_thesis || (isChild ? "이 질문은 마지막 챕터에서 아이의 기질·회복·표현·학습 구조를 부모의 실제 행동과 연결해 직접 답합니다." : isCouple ? "이 질문은 마지막 챕터에서 두 사람의 반복 갈등, 사랑의 번역 방식, 현재 흐름과 실제 관계 규칙을 연결해 직접 답합니다." : "이 질문은 마지막 챕터에서 현재 대운과 세운, 실제 실행 기준을 연결해 다시 직접 답합니다."))}</p></section>
-<section class="toc"><div class="eyebrow">CONTENTS</div><h1>목차</h1><div class="tocDesc">${isChild ? "3개 CHAPTER · 50개 SECTION으로 아이의 사주 구조부터 실제 양육 전략까지 이어집니다." : isCouple ? "3개 CHAPTER · 50개 SECTION으로 두 사람의 구조, 반복되는 관계 패턴, 실제 대화와 장기 관계 전략까지 이어집니다." : "3개 CHAPTER · 50개 SECTION으로 원국의 구조부터 현재 질문의 답까지 순서대로 이어집니다."}</div>${buildToc(sections, chapters)}</section>
+<section class="prologue"><div class="eyebrow">PROLOGUE</div><div class="pageTitle">프롤로그</div><h1>${esc(prologueTitle)}</h1><p>${esc(prologueBody)}</p><p>${esc(isChild ? "아이를 한 문장으로 규정하지 않고, 실제 생활에서 부모가 관찰하고 바꿀 수 있는 말·환경·루틴으로 이어서 봅니다." : isAdult19 ? "두 사람 사이의 본능적 끌림과 스킨십 온도 차를 숨기지 않고, 오래 뜨겁게 유지하는 은밀한 대화와 감정 리듬까지 이어서 살펴봅니다." : isCouple ? "관계의 차이를 결함으로 고치는 대신, 서로 다른 방식이 한 팀의 역할이 되도록 실제 대화와 생활 규칙까지 이어서 봅니다." : "좋은 시기를 기다리는 데서 끝나지 않고, 그 흐름이 실제 선택과 결과로 남도록 무엇을 준비해야 하는지까지 이어서 봅니다.")}</p></section>
+<section class="questionPage"><div class="eyebrow">${isChild ? "PARENT QUESTION" : isAdult19 ? "19+ CHEMISTRY QUESTION" : isCouple ? "COUPLE QUESTION" : "CURRENT LIFE QUESTION"}</div><h1>${isChild ? "부모의 질문" : isAdult19 ? "두 사람의 은밀한 질문" : isCouple ? "두 사람의 질문" : "현재 고민 요약"}</h1><div class="questionCard">${esc(question || (isChild ? "우리 아이를 어떻게 이해하고 키워야 할까요?" : isCouple ? "우리는 왜 끌리고 왜 부딪히며, 어떻게 하면 오래 잘 지낼 수 있을까요?" : "지금의 인생 흐름과 앞으로의 방향이 궁금합니다."))}</div><p>${esc(narrative?.current_question_thesis || (isChild ? "이 질문은 마지막 챕터에서 아이의 기질·회복·표현·학습 구조를 부모의 실제 행동과 연결해 직접 답합니다." : isCouple ? "이 질문은 마지막 챕터에서 두 사람의 반복 갈등, 사랑의 번역 방식, 현재 흐름과 실제 관계 규칙을 연결해 직접 답합니다." : "이 질문은 마지막 챕터에서 현재 대운과 세운, 실제 실행 기준을 연결해 다시 직접 답합니다."))}</p></section>
+<section class="toc"><div class="eyebrow">CONTENTS</div><h1>목차</h1><div class="tocDesc">${chapters.length}개 CHAPTER · ${sections.length}개 SECTION으로 ${isChild ? "아이의 사주 구조부터 실제 양육 전략까지 이어집니다." : isAdult19 ? "두 사람의 은밀한 끌림 구조, 속궁합과 스킨십 리듬, 다시 설레게 만드는 대화 전략까지 이어집니다." : isCouple ? "두 사람의 구조, 반복되는 관계 패턴, 실제 대화와 장기 관계 전략까지 이어집니다." : "원국의 구조부터 현재 질문의 답까지 순서대로 이어집니다."}</div>${buildToc(sections, chapters)}</section>
 ${chapterBlocks(sections, narrative, chapters, reportCategory)}
 <div class="footerNote">${esc(isChild ? "본 리포트는 전통 명리학적 해석을 바탕으로 한 부모용 참고 자료입니다. 아이를 규정하거나 진단하기 위한 자료가 아니며, 실제 발달·교육·건강과 관련된 중요한 판단은 아이의 현재 상태와 관련 전문가의 검토를 함께 고려하시기 바랍니다." : isCouple ? "본 리포트는 전통 명리학적 해석을 바탕으로 두 사람의 관계를 이해하기 위한 참고 자료입니다. 관계의 중요한 결정은 실제 대화와 생활 조건을 함께 고려하시고, 갈등이나 어려움이 깊다면 관계·심리 전문 상담의 도움을 함께 검토하시기 바랍니다." : "본 리포트는 전통 명리학적 해석을 바탕으로 한 자기이해 참고 자료입니다. 건강·투자·법률·세무 등 중요한 결정은 실제 상황과 관련 전문가의 검토를 함께 고려하시기 바랍니다.")}</div>
 </body>

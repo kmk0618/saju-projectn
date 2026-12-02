@@ -62,10 +62,28 @@ export function validateGeneratedSection(args: {
   }
 
   for (const p of previous) {
-    if (content && p.content_html && similarity(content, p.content_html) > 0.58) {
+    if (content && p.content_html && similarity(content, p.content_html) > 0.48) {
       issues.push("BODY_TOO_SIMILAR");
       break;
     }
+  }
+
+  // Exact long sentence repetition across previous sections
+  if (content.length >= 120) {
+    const prevSents = new Set<string>();
+    for (const p of previous.slice(-16)) {
+      const pt = stripHtml(p.content_html || "");
+      for (const s of pt.split(/(?<=[.!?다요])\s+/)) {
+        const norm = s.trim();
+        if (norm.length >= 34) prevSents.add(norm);
+      }
+    }
+    let exactDupHits = 0;
+    for (const s of content.split(/(?<=[.!?다요])\s+/)) {
+      const norm = s.trim();
+      if (norm.length >= 34 && prevSents.has(norm)) exactDupHits++;
+    }
+    if (exactDupHits >= 2) issues.push("EXACT_SENTENCE_REPEATED");
   }
 
   const sig = [...new Set(candidate.key_basis || [])].sort().join("|");

@@ -34,8 +34,9 @@ export const COUPLE_NARRATIVE_SCHEMA = {
 };
 
 export function buildCoupleNarrativePrompt(args:{a:any;b:any;couple:any;meaning:CoupleMeaningContext;question:string}){
+  const isAdult19 = /19금|속궁합|스킨십|밤의\s*케미/.test(String(args.question || ""));
   return `
-당신은 유료 커플·부부 궁합 심층 리포트의 관계 서사 설계자입니다.
+당신은 ${isAdult19 ? "19+ 성인 전용 은밀한 속궁합·애정 본능 심층 리포트" : "유료 커플·부부 궁합 심층 리포트"}의 관계 서사 설계자입니다.
 아직 SECTION 본문을 쓰지 마세요. 두 사람을 각각 이해한 뒤, 두 사람이 만날 때 새로 생기는 상호작용 패턴을 하나의 일관된 서사로 설계합니다.
 
 [핵심 원칙]
@@ -46,6 +47,7 @@ export function buildCoupleNarrativePrompt(args:{a:any;b:any;couple:any;meaning:
 - 돈·가사·일·가족·친밀감·미래계획·휴식의 실제 생활 축을 만든다.
 - 대운·세운은 각각의 실제 계산값을 바탕으로 관계의 압력이 어떻게 엇갈리거나 겹치는지 설명한다. 사건을 예언하지 않는다.
 - 고객이 읽을 문장에는 내부 규칙·계산 과정·엔진·필드명을 절대 노출하지 않는다.
+${isAdult19 ? `- [19+ 성인 속궁합 편집 방향]: 이 리포트는 '19금 사주 · 은밀한 속궁합 & 치명적 애정 본능' 상품이다. 건전하면서도 아찔하고 매혹적인 성인 연애·친밀감 명리 톤으로 서사를 잡는다. 일지 합충·도화·홍염·화수(火水) 균형을 바탕으로 스킨십 온도 차, 밤의 주도권, 상대가 무장해제되는 유혹 포인트, 질투가 올라오는 숨은 트리거, 권태기를 깨고 다시 설레게 만드는 은밀한 대화와 감정 교감에 서사의 무게중심을 둔다.` : ""}
 
 [A 실제 계산 컨텍스트]
 ${JSON.stringify(args.a)}

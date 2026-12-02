@@ -55,6 +55,11 @@ const LIFE_CUSTOMER_LANGUAGE: Array<{ code: string; re: RegExp }> = [
 
   // 내부 계산 정밀도 그대로 노출 금지. 퍼센트 표시는 정수 반올림만 허용.
   { code: "RAW_DECIMAL_PERCENT", re: /\b\d+\.\d+\s*%/ },
+
+  // 입력되지 않은 운영자 이름 환각·한국어 조사 누락 오타·영단어 혼용 차단.
+  { code: "HALLUCINATED_OWNER_NAME", re: /김민경|민경\s*님/ },
+  { code: "BROKEN_KOREAN_TYPO", re: /(?:느낄|할|될|보일|만들|있을)\s+있습니다|돕음/ },
+  { code: "LEAKED_ENGLISH_WORD", re: /\b(?:chapter\s*\d|section\s*\d|valuable)\b/i },
 ];
 
 export function validateCustomerFacingLifeSection(candidate: LifeCustomerCandidate) {

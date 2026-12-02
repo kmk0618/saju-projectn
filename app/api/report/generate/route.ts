@@ -70,6 +70,7 @@ function normalizeInput(raw: any) {
     region_name: regionName,
     question: String(raw.question || "").trim(),
     category: String(raw.qcat || raw.category || "").trim(),
+    report_theme: String(raw.report_theme || "").trim() || undefined,
   };
 }
 
@@ -830,9 +831,9 @@ async function runGenerationSlice(token: string, requestUrl: string) {
 
   try {
     const order = await loadOrderForToken(sb, token);
-    const config = getReportCategoryConfig(order.products);
     const rawInput = (order.payment_payload as any)?.guest_input || {};
     const input = normalizeInput(rawInput);
+    const config = getReportCategoryConfig(order.products, input);
     const init = await ensureInitialized(sb, order, input, config);
     let report = await resetLegacyReportIfNeeded(sb, init.report, config);
     let currentJson: any = report.report_json || {};
@@ -1293,9 +1294,9 @@ export async function POST(req: Request) {
     }
 
     const order = await loadOrderForToken(sb, token);
-    const config = getReportCategoryConfig(order.products);
     const rawInput = (order.payment_payload as any)?.guest_input || {};
     const input = normalizeInput(rawInput);
+    const config = getReportCategoryConfig(order.products, input);
     const init = await ensureInitialized(sb, order, input, config);
     const report = await resetLegacyReportIfNeeded(sb, init.report, config);
     const currentJson: any = report.report_json || {};

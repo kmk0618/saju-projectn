@@ -248,7 +248,7 @@ async function poll(){
     const rep=d.report||null;
     const j=rep?.report_json||{};
 
-    currentName=o.product?.name||'종합 인생 리포트';
+    currentName=rep?.title || ((o.input?.report_theme==='adult-19' || /19금|속궁합|스킨십/.test(o.input?.question||'')) ? '19금 사주 · 은밀한 속궁합 & 치명적 애정 본능' : o.product?.name) || '종합 인생 리포트';
     isTest=!!o.is_test;
 
     const completed=d.state?.completed||0;
