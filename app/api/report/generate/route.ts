@@ -284,7 +284,7 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
       body: JSON.stringify({
         model,
         stream: true,
-        max_tokens: Math.min(Math.max(args.maxTokens || 8192, 3000), 16384),
+        max_tokens: Math.min(Math.max(args.maxTokens || 10000, 4000), 24000),
         system: [
           { type: "text", text: args.system + schemaInstruction, cache_control: { type: "ephemeral" } },
         ],
@@ -513,7 +513,7 @@ async function generateChildSection(args: {
     user: prompt,
     schema: CHILD_SECTION_ITEM_SCHEMA,
     schemaName: `child_section_${args.spec.section_no}_content`,
-    maxTokens: 12000,
+    maxTokens: 20000,
     tier: isProSection ? "pro" : "fast",
   });
 }
@@ -564,7 +564,7 @@ async function generateCoupleSection(args: {
     user: buildCoupleSectionGenerationPrompt(args),
     schema: COUPLE_SECTION_ITEM_SCHEMA,
     schemaName: `couple_section_${args.spec.section_no}_content`,
-    maxTokens: 13000,
+    maxTokens: 20000,
     tier: isProSection ? "pro" : "fast",
   });
 }
