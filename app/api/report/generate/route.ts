@@ -488,7 +488,7 @@ async function planChildSection(args: {
     user: buildChildSectionPlanPrompt(args),
     schema: CHILD_SECTION_PLAN_SCHEMA,
     schemaName: `child_section_${args.spec.section_no}_plan`,
-    maxTokens: 5000,
+    maxTokens: 10000,
     tier: "fast",
   });
 }
@@ -543,7 +543,7 @@ async function planCoupleSection(args: {
     user: buildCoupleSectionPlanPrompt(args),
     schema: COUPLE_SECTION_PLAN_SCHEMA,
     schemaName: `couple_section_${args.spec.section_no}_plan`,
-    maxTokens: 4096,
+    maxTokens: 10000,
     tier: "fast",
   });
 }
