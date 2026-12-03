@@ -186,6 +186,50 @@ function stripUnsupportedGeminiSchemaFields(node: any): any {
   return out;
 }
 
+function coerceBySchema(val: any, schema: any): any {
+  if (!schema || typeof schema !== "object") return val;
+  if (schema.type === "array") {
+    let arr = val;
+    if (typeof arr === "string") {
+      const trimmed = arr.trim();
+      if (trimmed.startsWith("[")) {
+        try { arr = JSON.parse(trimmed); } catch { arr = trimmed ? [trimmed] : []; }
+      } else {
+        arr = trimmed ? [trimmed] : [];
+      }
+    }
+    if (!Array.isArray(arr)) arr = arr == null ? [] : [arr];
+    return schema.items ? arr.map((item: any) => coerceBySchema(item, schema.items)) : arr;
+  }
+  if (schema.type === "object" && schema.properties) {
+    let obj = val;
+    if (typeof obj === "string") {
+      try { obj = JSON.parse(obj); } catch { obj = {}; }
+    }
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) obj = {};
+    const out: any = { ...obj };
+    for (const [k, propSchema] of Object.entries<any>(schema.properties)) {
+      if (k in out) {
+        out[k] = coerceBySchema(out[k], propSchema);
+      } else if (propSchema?.type === "array") {
+        out[k] = [];
+      } else if (propSchema?.type === "string") {
+        out[k] = "";
+      }
+    }
+    return out;
+  }
+  if (schema.type === "string") {
+    if (val == null) return "";
+    return typeof val === "string" ? val : JSON.stringify(val);
+  }
+  if (schema.type === "integer" || schema.type === "number") {
+    const n = Number(val);
+    return Number.isFinite(n) ? n : 0;
+  }
+  return val;
+}
+
 async function anthropicJson(args: { system: string; user: string; schema: any; schemaName: string; maxTokens?: number; tier?: LlmTier }) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error("MISSING_ANTHROPIC_API_KEY");
@@ -238,11 +282,11 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
   try { data = JSON.parse(raw); } catch { throw new Error("ANTHROPIC_RESPONSE_NOT_JSON"); }
   const blocks = Array.isArray(data?.content) ? data.content : [];
   const toolUse = blocks.find((b: any) => b?.type === "tool_use" && b?.input && typeof b.input === "object");
-  if (toolUse?.input) return toolUse.input;
+  if (toolUse?.input) return coerceBySchema(toolUse.input, args.schema);
   const textBlock = blocks.find((b: any) => b?.type === "text" && typeof b?.text === "string")?.text?.trim();
   if (textBlock) {
     const cleaned = textBlock.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-    try { return JSON.parse(cleaned); } catch { throw new Error("ANTHROPIC_OUTPUT_PARSE_FAILED:" + cleaned.slice(0, 400)); }
+    try { return coerceBySchema(JSON.parse(cleaned), args.schema); } catch { throw new Error("ANTHROPIC_OUTPUT_PARSE_FAILED:" + cleaned.slice(0, 400)); }
   }
   throw new Error("ANTHROPIC_EMPTY_OUTPUT");
 }
