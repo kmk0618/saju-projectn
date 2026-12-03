@@ -255,7 +255,7 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
       body: JSON.stringify({
         model,
         stream: true,
-        max_tokens: Math.min(Math.max(args.maxTokens || 10000, 10000), 14000),
+        max_tokens: Math.min(Math.max(args.maxTokens || 16384, 16384), 24000),
         system: [{ type: "text", text: args.system, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: args.user }],
         tools: [
@@ -542,11 +542,11 @@ async function planCoupleSection(args: {
   recentPlans: any[];
 }) {
   return openAIJson({
-    system: "당신은 커플·부부 궁합 SECTION의 관계 해석 설계자입니다. A와 B의 상호작용을 생활 장면과 복구 행동까지 내려 설계합니다.",
+    system: "당신은 커플·부부 궁합 SECTION의 관계 해석 설계자입니다. A와 B의 상호작용을 생활 장면과 복구 행동까지 내려 설계하되, 각 항목은 핵심만 간결하게(전체 설계도 2,500자 이내) 작성합니다.",
     user: buildCoupleSectionPlanPrompt(args),
     schema: COUPLE_SECTION_PLAN_SCHEMA,
     schemaName: `couple_section_${args.spec.section_no}_plan`,
-    maxTokens: 6000,
+    maxTokens: 16384,
     tier: "fast",
   });
 }
