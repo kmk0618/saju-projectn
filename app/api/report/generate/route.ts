@@ -28,7 +28,8 @@ export const maxDuration = 300;
 const PARALLEL_WORKERS = 12;
 const ANTHROPIC_PARALLEL_WORKERS = 4;
 const OPENAI_TIMEOUT_MS = 75_000;
-const ANTHROPIC_TIMEOUT_MS = 95_000;
+const ANTHROPIC_TIMEOUT_MS = 110_000;
+const ANTHROPIC_PRO_TIMEOUT_MS = 160_000;
 // 새 작업을 시작하는 시간 한도. 한 SECTION이 생성+재작성까지 최악의 경우 약 150초 걸릴 수 있어
 // Vercel 300초 제한 안에 안전하게 끝나도록 110초까지만 새 작업을 투입한다.
 const WORK_START_CUTOFF_MS = 110_000;
@@ -194,7 +195,10 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
     .replace(/[^a-zA-Z0-9_-]/g, "_")
     .slice(0, 64) || "structured_output";
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), ANTHROPIC_TIMEOUT_MS);
+  const timeout = setTimeout(
+    () => controller.abort(),
+    args.tier === "pro" ? ANTHROPIC_PRO_TIMEOUT_MS : ANTHROPIC_TIMEOUT_MS
+  );
   let resp: Response;
   try {
     resp = await fetch("https://api.anthropic.com/v1/messages", {
@@ -206,7 +210,7 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
       },
       body: JSON.stringify({
         model,
-        max_tokens: Math.min(args.maxTokens || 8192, 8192),
+        max_tokens: Math.min(Math.max(args.maxTokens || 10000, 10000), 14000),
         system: [{ type: "text", text: args.system, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: args.user }],
         tools: [
