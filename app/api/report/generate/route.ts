@@ -32,6 +32,10 @@ const OPENAI_TIMEOUT_MS = 75_000;
 const WORK_START_CUTOFF_MS = 110_000;
 const BACKGROUND_STALE_MS = 4 * 60 * 1000;
 const DEFAULT_MODEL = process.env.OPENAI_REPORT_MODEL || "gpt-5.6-luna";
+const CLAUDE_SONNET_MODEL = process.env.CLAUDE_SONNET_MODEL || "claude-sonnet-4-6";
+const CLAUDE_HAIKU_MODEL = process.env.CLAUDE_HAIKU_MODEL || "claude-haiku-4-5-20251001";
+const GEMINI_PRO_MODEL = process.env.GEMINI_PRO_MODEL || "gemini-2.5-pro";
+const GEMINI_FLASH_MODEL = process.env.GEMINI_FLASH_MODEL || "gemini-2.5-flash";
 const CURRENT_FLOW_YEAR = Number(process.env.REPORT_FLOW_YEAR || new Date().getFullYear());
 
 function admin() {
@@ -156,7 +160,127 @@ function extractOutputText(data: any) {
   return chunks.join("\n").trim();
 }
 
-async function openAIJson(args: { system: string; user: string; schema: any; schemaName: string; maxTokens?: number }) {
+type LlmTier = "pro" | "fast";
+
+function resolveLlmProvider(): "anthropic" | "gemini" | "openai" {
+  const forced = String(process.env.REPORT_LLM_PROVIDER || "").trim().toLowerCase();
+  if (forced === "anthropic" || forced === "claude") return "anthropic";
+  if (forced === "gemini" || forced === "google") return "gemini";
+  if (forced === "openai") return "openai";
+  if (process.env.ANTHROPIC_API_KEY) return "anthropic";
+  if (process.env.GEMINI_API_KEY) return "gemini";
+  return "openai";
+}
+
+function stripUnsupportedGeminiSchemaFields(node: any): any {
+  if (Array.isArray(node)) return node.map(stripUnsupportedGeminiSchemaFields);
+  if (!node || typeof node !== "object") return node;
+  const out: any = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (k === "additionalProperties" || k === "$schema") continue;
+    out[k] = stripUnsupportedGeminiSchemaFields(v);
+  }
+  return out;
+}
+
+async function anthropicJson(args: { system: string; user: string; schema: any; schemaName: string; maxTokens?: number; tier?: LlmTier }) {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) throw new Error("MISSING_ANTHROPIC_API_KEY");
+  const model = args.tier === "pro" ? CLAUDE_SONNET_MODEL : CLAUDE_HAIKU_MODEL;
+  const toolName = String(args.schemaName || "structured_output").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "structured_output";
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
+  let resp: Response;
+  try {
+    resp = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: Math.min(args.maxTokens || 8192, 16000),
+        system: [{ type: "text", text: args.system, cache_control: { type: "ephemeral" } }],
+        messages: [{ role: "user", content: args.user }],
+        tools: [
+          {
+            name: toolName,
+            description: "Return the structured JSON result strictly matching the schema.",
+            input_schema: args.schema,
+          },
+        ],
+        tool_choice: { type: "tool", name: toolName },
+      }),
+      signal: controller.signal,
+    });
+  } catch (e: any) {
+    if (e?.name === "AbortError") throw new Error("ANTHROPIC_TIMEOUT");
+    throw e;
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  const raw = await resp.text();
+  if (!resp.ok) throw new Error(`ANTHROPIC_${resp.status}:${raw.slice(0, 1200)}`);
+  let data: any;
+  try { data = JSON.parse(raw); } catch { throw new Error("ANTHROPIC_RESPONSE_NOT_JSON"); }
+  const blocks = Array.isArray(data?.content) ? data.content : [];
+  const toolUse = blocks.find((b: any) => b?.type === "tool_use" && b?.input && typeof b.input === "object");
+  if (toolUse?.input) return toolUse.input;
+  const textBlock = blocks.find((b: any) => b?.type === "text" && typeof b?.text === "string")?.text?.trim();
+  if (textBlock) {
+    const cleaned = textBlock.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+    try { return JSON.parse(cleaned); } catch { throw new Error("ANTHROPIC_OUTPUT_PARSE_FAILED:" + cleaned.slice(0, 400)); }
+  }
+  throw new Error("ANTHROPIC_EMPTY_OUTPUT");
+}
+
+async function geminiJson(args: { system: string; user: string; schema: any; schemaName: string; maxTokens?: number; tier?: LlmTier }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("MISSING_GEMINI_API_KEY");
+  const model = args.tier === "pro" ? GEMINI_PRO_MODEL : GEMINI_FLASH_MODEL;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
+  let resp: Response;
+  try {
+    resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: args.system }] },
+        contents: [{ role: "user", parts: [{ text: args.user }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: stripUnsupportedGeminiSchemaFields(args.schema),
+          maxOutputTokens: Math.min(args.maxTokens || 8192, 16000),
+          temperature: 0.7,
+        },
+      }),
+      signal: controller.signal,
+    });
+  } catch (e: any) {
+    if (e?.name === "AbortError") throw new Error("GEMINI_TIMEOUT");
+    throw e;
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  const raw = await resp.text();
+  if (!resp.ok) throw new Error(`GEMINI_${resp.status}:${raw.slice(0, 1200)}`);
+  let data: any;
+  try { data = JSON.parse(raw); } catch { throw new Error("GEMINI_RESPONSE_NOT_JSON"); }
+  const out = data?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || "").join("\n").trim() || "";
+  if (!out) throw new Error("GEMINI_EMPTY_OUTPUT");
+  try { return JSON.parse(out); } catch { throw new Error("GEMINI_OUTPUT_PARSE_FAILED:" + out.slice(0, 500)); }
+}
+
+async function openAIJson(args: { system: string; user: string; schema: any; schemaName: string; maxTokens?: number; tier?: LlmTier }) {
+  const provider = resolveLlmProvider();
+  if (provider === "anthropic") return anthropicJson(args);
+  if (provider === "gemini") return geminiJson(args);
+
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("MISSING_OPENAI_API_KEY");
 
@@ -229,6 +353,7 @@ async function generateChildNarrative(calcCtx: any, meaningContext: any, questio
     schema: CHILD_NARRATIVE_SCHEMA,
     schemaName: "child_narrative_v2",
     maxTokens: 6500,
+    tier: "pro",
   });
 }
 
@@ -246,6 +371,7 @@ async function planChildSection(args: {
     schema: CHILD_SECTION_PLAN_SCHEMA,
     schemaName: `child_section_${args.spec.section_no}_plan`,
     maxTokens: 5000,
+    tier: "fast",
   });
 }
 
@@ -263,12 +389,14 @@ async function generateChildSection(args: {
   if (args.previousCandidate) {
     prompt += `\n\n[이전 초안 — 아래 문제를 해결해 전면 재작성]\n실패 이유: ${(args.issues || []).join(", ")}\n${JSON.stringify(args.previousCandidate)}`;
   }
+  const isProSection = args.spec.depth === "critical" || [1, 43, 44, 49, 50].includes(args.spec.section_no);
   return openAIJson({
     system: "당신은 부모가 읽는 유료 자녀사주 심층 리포트의 전문 해설가입니다. 내부 제작과정은 숨기고, 실제 생활 장면과 부모 행동까지 깊게 연결합니다.",
     user: prompt,
     schema: CHILD_SECTION_ITEM_SCHEMA,
     schemaName: `child_section_${args.spec.section_no}_content`,
     maxTokens: 12000,
+    tier: isProSection ? "pro" : "fast",
   });
 }
 
@@ -280,6 +408,7 @@ async function generateCoupleNarrative(aCtx: any, bCtx: any, coupleFacts: any, m
     schema: COUPLE_NARRATIVE_SCHEMA,
     schemaName: "couple_narrative_v2",
     maxTokens: 7500,
+    tier: "pro",
   });
 }
 
@@ -297,6 +426,7 @@ async function planCoupleSection(args: {
     schema: COUPLE_SECTION_PLAN_SCHEMA,
     schemaName: `couple_section_${args.spec.section_no}_plan`,
     maxTokens: 6000,
+    tier: "fast",
   });
 }
 
@@ -310,12 +440,14 @@ async function generateCoupleSection(args: {
   previousCandidate?: any;
   issues?: string[];
 }) {
+  const isProSection = args.spec.depth === "critical" || [1, 41, 43, 49, 50].includes(args.spec.section_no);
   return openAIJson({
     system: "당신은 두 사람이 함께 읽는 유료 부부궁합 심층 리포트의 전문 해설가입니다. 한 사람 탓으로 몰지 않고 관계 상호작용, 실제 생활 장면, 복구 행동과 대화문까지 구체적으로 씁니다.",
     user: buildCoupleSectionGenerationPrompt(args),
     schema: COUPLE_SECTION_ITEM_SCHEMA,
     schemaName: `couple_section_${args.spec.section_no}_content`,
     maxTokens: 13000,
+    tier: isProSection ? "pro" : "fast",
   });
 }
 
@@ -345,6 +477,7 @@ async function generateNarrative(calcCtx: any, question: string, category: strin
     schema,
     schemaName: "person_narrative",
     maxTokens: 5000,
+    tier: "pro",
   });
 }
 
@@ -364,12 +497,14 @@ async function generateSectionBatch(args: {
     properties: { sections: { type: "array", items: sectionItemSchema } },
     required: ["sections"],
   };
+  const hasProSpec = args.specs.some((s) => s.depth === "critical" || [1, 24, 49, 50].includes(s.section_no));
   const parsed = await openAIJson({
     system: "당신은 대한민국 유료 개인 사주책의 전문 해설가이자 편집자입니다. 계산하지 말고 확정된 사실값만 사용합니다. 고객에게는 자료가 제시·제공되었다고 설명하지 말고 사실과 해석을 직접 서술합니다. AQUA 수준의 정보 밀도와 편집 흐름을 따르되 문장을 복제하지 않습니다.",
     user: buildSectionPrompt(args),
     schema,
     schemaName: "saju_report_sections",
     maxTokens: 12000,
+    tier: hasProSpec ? "pro" : "fast",
   });
   return Array.isArray(parsed?.sections) ? parsed.sections : [];
 }
@@ -400,6 +535,7 @@ async function rewriteSection(args: {
     schema,
     schemaName: "saju_report_rewrite",
     maxTokens: 7000,
+    tier: "fast",
   });
 }
 
