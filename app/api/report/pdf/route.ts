@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sendTelegramErrorAlert } from "@/lib/telegram-notify";
 import { createClient } from "@supabase/supabase-js";
 import { buildReportHtml, htmlToPdfBuffer, PDF_RENDERER_VERSION } from "@/lib/report-pdf";
 import { auditCustomerFacingChildReport } from "@/lib/report-quality";
@@ -169,6 +170,12 @@ export async function GET(req: Request) {
     let status = 500;
     if (msg === "ORDER_NOT_FOUND" || msg === "REPORT_NOT_FOUND") status = 404;
     else if (msg === "ORDER_NOT_PAID" || msg.startsWith("PDF_NOT_READY:")) status = 409;
+    if (status >= 500) {
+      await sendTelegramErrorAlert({
+        area: "PDF 생성/다운로드 (/api/report/pdf)",
+        errorMessage: msg,
+      });
+    }
     return NextResponse.json({ ok:false, error:msg.split(":")[0], detail:msg }, { status });
   }
 }

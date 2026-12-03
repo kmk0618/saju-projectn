@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAdminSupabase, getPortOneV1Payment, markOrderPaidFromPortOneV1 } from "@/lib/portone";
 import { sendMetaCapiPurchase } from "@/lib/meta-capi";
-import { sendTelegramPaymentAlert } from "@/lib/telegram-notify";
+import { sendTelegramPaymentAlert, sendTelegramErrorAlert } from "@/lib/telegram-notify";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -70,6 +70,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     console.error("PORTONE_V1_WEBHOOK_ERROR", e);
+    await sendTelegramErrorAlert({
+      area: "결제 웹훅 (/api/payment/webhook)",
+      errorMessage: e?.message || String(e),
+    });
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 500 });
   }
 }

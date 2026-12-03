@@ -1,4 +1,5 @@
 import { NextResponse, after } from "next/server";
+import { sendTelegramErrorAlert } from "@/lib/telegram-notify";
 import { createClient } from "@supabase/supabase-js";
 import { calcSaju, calcLuckData } from "@/lib/saju-engine";
 import { type ReportSectionSpec } from "@/lib/report-spec";
@@ -1507,9 +1508,20 @@ async function runGenerationSlice(token: string, requestUrl: string) {
       // 다음 invocation은 즉시 202를 반환하고 자체 after()에서 다음 slice를 실행한다.
       // 따라서 현재 invocation이 자식 작업 완료까지 기다리면서 300초를 초과하지 않는다.
       await kickWorker(generateUrl, token);
+    } else {
+      await sendTelegramErrorAlert({
+        area: "리포트 자동 생성 중단 (/api/report/generate)",
+        orderId: String(order.id),
+        errorMessage: failures.length ? failures.join(" | ") : "연속 6회 무진행으로 자동 생성 중단",
+      });
     }
   } catch (e: any) {
     console.error("REPORT_BACKGROUND_SLICE_ERROR", e);
+    await sendTelegramErrorAlert({
+      area: "리포트 백그라운드 워커 (/api/report/generate)",
+      errorMessage: e?.message || String(e),
+      extra: `token=${token.slice(0, 8)}...`,
+    });
     try {
       const order = await loadOrderForToken(sb, token);
       const { data: report } = await sb.from("reports").select("id,report_json").eq("order_id", order.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
@@ -1622,6 +1634,12 @@ export async function POST(req: Request) {
   } catch (e: any) {
     console.error("REPORT_GENERATE_ERROR", e);
     const code = e?.message === "ORDER_NOT_FOUND" ? 404 : e?.message === "ORDER_NOT_PAID" ? 409 : 500;
+    if (code >= 500) {
+      await sendTelegramErrorAlert({
+        area: "리포트 생성 요청 (/api/report/generate)",
+        errorMessage: e?.message || String(e),
+      });
+    }
     return J({ ok: false, error: "REPORT_GENERATION_FAILED", detail: e?.message || String(e) }, code);
   }
 }

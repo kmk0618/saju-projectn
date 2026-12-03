@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAdminSupabase, getPortOneV1Payment, getPortOneV1PaymentForOrder, markOrderPaidFromPortOneV1 } from "@/lib/portone";
 import { sendMetaCapiPurchase } from "@/lib/meta-capi";
-import { sendTelegramPaymentAlert } from "@/lib/telegram-notify";
+import { sendTelegramPaymentAlert, sendTelegramErrorAlert } from "@/lib/telegram-notify";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -98,6 +98,10 @@ export async function POST(req: Request) {
     console.error("PAYMENT_COMPLETE_ERROR", e);
     const msg = e?.message || String(e);
     const status = msg.startsWith("PAYMENT_NOT_PAID") || msg.startsWith("PAYMENT_AMOUNT_MISMATCH") || msg.startsWith("MERCHANT_UID_MISMATCH") ? 409 : 500;
+    await sendTelegramErrorAlert({
+      area: "결제 검증 (/api/payment/complete)",
+      errorMessage: msg,
+    });
     return J({ ok: false, error: "PAYMENT_VERIFY_FAILED", detail: msg }, status);
   }
 }

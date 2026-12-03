@@ -83,3 +83,66 @@ export async function sendTelegramPaymentAlert(
     clearTimeout(timer);
   }
 }
+
+export interface TelegramErrorAlertParams {
+  area: string;
+  errorMessage: string;
+  orderId?: string | null;
+  merchantUid?: string | null;
+  extra?: string | null;
+}
+
+export async function sendTelegramErrorAlert(
+  params: TelegramErrorAlertParams
+): Promise<{ sent: boolean; skipped?: boolean; error?: string }> {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  const chatId = (process.env.TELEGRAM_CHAT_ID || "").trim();
+
+  if (!token || !chatId) {
+    return { sent: false, skipped: true };
+  }
+
+  const nowKst = new Date().toLocaleString("ko-KR", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+
+  const lines = [
+    `🚨 <b>[나의사주 오류 발생]</b>`,
+    `• 위치: <b>${escapeHtml(params.area)}</b>`,
+    params.merchantUid ? `• 주문번호: <code>${escapeHtml(params.merchantUid)}</code>` : null,
+    params.orderId ? `• Order ID: <code>${escapeHtml(params.orderId)}</code>` : null,
+    params.extra ? `• 참고: ${escapeHtml(params.extra.slice(0, 200))}` : null,
+    `• 원인: <code>${escapeHtml((params.errorMessage || "UNKNOWN").slice(0, 500))}</code>`,
+    `• 시각: ${escapeHtml(nowKst)}`,
+  ].filter(Boolean);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: lines.join("\n"),
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+      }),
+      signal: controller.signal,
+    });
+    return { sent: res.ok };
+  } catch (err: any) {
+    console.error("[Telegram] errorAlert failed", err?.message || err);
+    return { sent: false, error: err?.message || "NETWORK_ERROR" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
