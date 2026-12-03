@@ -28,8 +28,8 @@ export const maxDuration = 300;
 const PARALLEL_WORKERS = 12;
 const ANTHROPIC_PARALLEL_WORKERS = 4;
 const OPENAI_TIMEOUT_MS = 75_000;
-const ANTHROPIC_TIMEOUT_MS = 110_000;
-const ANTHROPIC_PRO_TIMEOUT_MS = 160_000;
+const ANTHROPIC_TIMEOUT_MS = 180_000;
+const ANTHROPIC_PRO_TIMEOUT_MS = 180_000;
 // 새 작업을 시작하는 시간 한도. 한 SECTION이 생성+재작성까지 최악의 경우 약 150초 걸릴 수 있어
 // Vercel 300초 제한 안에 안전하게 끝나도록 110초까지만 새 작업을 투입한다.
 const WORK_START_CUTOFF_MS = 110_000;
@@ -255,7 +255,7 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
       body: JSON.stringify({
         model,
         stream: true,
-        max_tokens: Math.min(Math.max(args.maxTokens || 16384, 16384), 24000),
+        max_tokens: Math.min(Math.max(args.maxTokens || 8192, 3000), 16384),
         system: [{ type: "text", text: args.system, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: args.user }],
         tools: [
@@ -542,11 +542,11 @@ async function planCoupleSection(args: {
   recentPlans: any[];
 }) {
   return openAIJson({
-    system: "당신은 커플·부부 궁합 SECTION의 관계 해석 설계자입니다. A와 B의 상호작용을 생활 장면과 복구 행동까지 내려 설계하되, 각 항목은 핵심만 간결하게(전체 설계도 2,500자 이내) 작성합니다.",
+    system: "당신은 커플·부부 궁합 SECTION의 관계 해석 설계자입니다. A와 B의 상호작용을 생활 장면과 복구 행동까지 내려 설계하되, 각 필드는 반드시 1~2줄 핵심 요약으로 짧게(전체 설계도 1,500자 이내) 작성합니다.",
     user: buildCoupleSectionPlanPrompt(args),
     schema: COUPLE_SECTION_PLAN_SCHEMA,
     schemaName: `couple_section_${args.spec.section_no}_plan`,
-    maxTokens: 16384,
+    maxTokens: 4096,
     tier: "fast",
   });
 }
