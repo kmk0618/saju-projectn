@@ -5,7 +5,7 @@ const root=process.cwd(); const failures=[];
 const must=['lib/couple/couple-facts.ts','lib/couple/couple-meaning-map.ts','lib/couple/couple-narrative.ts','lib/couple/couple-concept-registry.ts','lib/couple/couple-section-planner.ts','lib/couple/couple-section-generator.ts','lib/couple/couple-quality.ts'];
 for(const f of must) if(!fs.existsSync(path.join(root,f))) failures.push(`MISSING_FILE:${f}`);
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
-const route=read('app/api/report/generate/route.ts'), pdf=read('app/api/report/pdf/route.ts'), cats=read('lib/report-categories.ts'), quality=read('lib/couple/couple-quality.ts'), registry=read('lib/couple/couple-concept-registry.ts'), planner=read('lib/couple/couple-section-planner.ts'), generator=read('lib/couple/couple-section-generator.ts'), saju=read('public/saju.html'), prepare=read('app/api/payment/prepare/route.ts');
+const route=read('app/api/report/generate/route.ts'), pdf=read('app/api/report/pdf/route.ts'), cats=read('lib/report-categories.ts'), quality=read('lib/couple/couple-quality.ts'), registry=read('lib/couple/couple-concept-registry.ts'), planner=read('lib/couple/couple-section-planner.ts'), generator=read('lib/couple/couple-section-generator.ts'), saju=read('public/saju.html'), checkoutUi=read('components/CheckoutFlowClient.tsx'), prepare=read('app/api/payment/prepare/route.ts');
 const checks=[
  ['ROUTE_PARTNER_INIT',route.includes('ensurePartnerInitialized')],
  ['ROUTE_CROSS_FACTS',route.includes('buildCoupleFacts')&&route.includes('combineCoupleContext')],
@@ -22,7 +22,7 @@ const checks=[
  ['SEMANTIC_DUPLICATE_GATE',quality.includes('auditCoupleReportUniqueness')&&quality.includes('NEW_INFORMATION_RATIO_LOW')],
  ['AUTO_REPAIR_DUPLICATES',route.includes('repairCoupleFinalAuditIfNeeded')&&route.includes('couple_final_repair_round')],
  ['PAYLOAD_SECOND_PROFILE',prepare.includes('partner_profile_id')&&prepare.includes('partner_input')],
- ['CHECKOUT_SECOND_PROFILE_UI',saju.includes('couplePartnerBox')&&saju.includes('collectCouplePartnerPayload')],
+ ['CHECKOUT_SECOND_PROFILE_UI',(checkoutUi.includes('product.requiresPartner')&&checkoutUi.includes('partner_input: partnerPayload'))||(saju.includes('couplePartnerBox')&&saju.includes('collectCouplePartnerPayload'))],
  ['RAW_AUDIT_BLOCK',quality.includes('RAW_AUDIT_TABLE')&&quality.includes('구조\\s*확인')],
  ['META_LANGUAGE_BLOCK',quality.includes('META_ENGINE')&&quality.includes('META_GUIDELINE')],
  ['ARBITRARY_BOX_BLOCK',quality.includes('ARBITRARY_REPEAT_BOX')&&quality.includes('관계')],
