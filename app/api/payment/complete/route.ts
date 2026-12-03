@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAdminSupabase, getPortOneV1Payment, getPortOneV1PaymentForOrder, markOrderPaidFromPortOneV1 } from "@/lib/portone";
+import { sendMetaCapiPurchase } from "@/lib/meta-capi";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -54,6 +55,23 @@ export async function POST(req: Request) {
     if (order.status !== "pending") return J({ ok: false, error: "ORDER_NOT_PENDING" }, 409);
     const payment = impUid ? await getPortOneV1Payment(impUid) : await getPortOneV1PaymentForOrder(order.merchant_uid);
     const updated = await markOrderPaidFromPortOneV1(sb, order, payment);
+
+    // Fire server-side Meta Conversions API Purchase event (deduplicated with browser Pixel via event_id = order.id)
+    const payloadObj = (order.payment_payload && typeof order.payment_payload === "object" ? order.payment_payload : {}) as any;
+    const attr = payloadObj.attribution && typeof payloadObj.attribution === "object" ? payloadObj.attribution : {};
+    const forwardedFor = (req.headers.get("x-forwarded-for") || "").split(",")[0]?.trim() || null;
+    await sendMetaCapiPurchase({
+      orderId: String(updated.id),
+      amountKrw: Number(order.amount_krw || 0),
+      productSlug: String(payloadObj.storefront_slug || payloadObj.product_slug || "saju-report"),
+      productName: String(payloadObj.product_name || payloadObj.storefront_slug || "나의사주 리포트"),
+      email: order.guest_email || payloadObj.member_email || null,
+      clientIp: forwardedFor,
+      userAgent: req.headers.get("user-agent"),
+      sourceUrl: attr.landing_url || req.headers.get("referer") || "https://saju.projectn.xyz/",
+      fbp: attr.fbp || null,
+      fbc: attr.fbc || null,
+    });
 
     return J({
       ok: true,

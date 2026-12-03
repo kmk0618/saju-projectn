@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "./sajulab.css";
+import { MetaPixelProvider } from "@/components/MetaPixelProvider";
+
+const domainVerification = (process.env.NEXT_PUBLIC_META_DOMAIN_VERIFICATION || "").trim();
 
 export const metadata: Metadata = {
   title: "나의사주 | 질문부터 시작하는 개인 맞춤 사주 리포트",
@@ -9,6 +12,9 @@ export const metadata: Metadata = {
   icons: {
     icon: "/favicon.png",
   },
+  ...(domainVerification
+    ? { other: { "facebook-domain-verification": domainVerification } }
+    : {}),
 };
 
 export default function RootLayout({
@@ -18,7 +24,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="ko">
-      <body>{children}</body>
+      <body>
+        <MetaPixelProvider />
+        {children}
+      </body>
     </html>
   );
 }

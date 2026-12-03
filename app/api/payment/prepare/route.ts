@@ -77,6 +77,8 @@ export async function POST(req: Request) {
     if (config.key === "new_year") input.target_year = 2027;
     const partnerProfileId = user ? (body.partner_profile_id || null) : null;
     const partnerInput = body.partner_input && typeof body.partner_input === "object" ? body.partner_input : null;
+    const storefrontSlug = typeof body.storefront_slug === "string" ? body.storefront_slug.trim().slice(0, 80) : null;
+    const attribution = body.attribution && typeof body.attribution === "object" ? body.attribution : null;
 
     const { data: order, error: orderError } = await sb
       .from("orders")
@@ -101,6 +103,10 @@ export async function POST(req: Request) {
           partner_input: partnerInput,
           prepared_at: new Date().toISOString(),
           member_email: user?.email || null,
+          product_slug: product.slug,
+          product_name: product.name,
+          storefront_slug: storefrontSlug || product.slug,
+          attribution,
         },
       })
       .select("id,merchant_uid,amount_krw,status,guest_access_token,created_at")

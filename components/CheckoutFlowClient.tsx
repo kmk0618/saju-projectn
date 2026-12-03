@@ -15,6 +15,7 @@ import {
   writePendingPayment,
 } from "@/lib/browser-supabase";
 import { MansePreviewCard, type SajuCalcPayload } from "./MansePreviewCard";
+import { getMetaAttribution, trackMetaEvent } from "@/lib/meta-pixel";
 
 interface PersonForm {
   birthDate: string; // YYYY.MM.DD
@@ -441,6 +442,16 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
   const resultRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    trackMetaEvent("ViewContent", {
+      content_name: product.title,
+      content_ids: [product.slug],
+      content_type: "product",
+      value: Number(product.price || 0),
+      currency: "KRW",
+    });
+  }, [product.slug, product.title, product.price]);
+
+  useEffect(() => {
     setPendingExists(Boolean(readPendingPayment()));
     const sb = getBrowserSupabase();
     sb.auth.getSession().then(async ({ data }) => {
@@ -511,6 +522,13 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
 
       setPreviewCalc(json.calculation);
       setPartnerCalc(json.partnerCalculation || null);
+      trackMetaEvent("Lead", {
+        content_name: product.title,
+        content_ids: [product.slug],
+        content_category: product.isFree ? "free_saju" : "saju_preview",
+        value: Number(product.price || 0),
+        currency: "KRW",
+      });
       setTimeout(() => {
         resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 120);
@@ -585,6 +603,18 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
       }
       writePendingPayment(null);
       setPendingExists(false);
+      trackMetaEvent(
+        "Purchase",
+        {
+          content_name: product.title,
+          content_ids: [product.slug],
+          content_type: "product",
+          value: Number(data.amount_krw || product.price || 0),
+          currency: "KRW",
+          order_id: pending.order_id,
+        },
+        pending.order_id
+      );
       window.location.href = `/guest-report.html?token=${encodeURIComponent(
         data.guest_token || pending.guest_token
       )}`;
@@ -662,6 +692,7 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
 
+      const attribution = getMetaAttribution();
       setPayStatus("결제 주문을 준비하는 중...");
       const prepRes = await fetch("/api/payment/prepare", {
         method: "POST",
@@ -669,11 +700,13 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
         body: JSON.stringify({
           guest_email: isGuest ? email : null,
           product_slug: product.backendSlug,
+          storefront_slug: product.slug,
           coupon_code: appliedCoupon?.code || "",
           birth_profile_id: selfProfileId || null,
           partner_profile_id: product.requiresPartner ? partnerProfileId || null : null,
           partner_input: partnerPayload,
           input: inputPayload,
+          attribution,
         }),
       });
       const prep = await prepRes.json().catch(() => null);
@@ -692,6 +725,18 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
       setPendingExists(true);
 
       setPayStatus("카드 결제창을 여는 중...");
+      trackMetaEvent(
+        "InitiateCheckout",
+        {
+          content_name: product.title,
+          content_ids: [product.slug],
+          content_type: "product",
+          value: Number(prep.amount_krw || product.price || 0),
+          currency: "KRW",
+          num_items: 1,
+        },
+        `ic_${prep.order_id}`
+      );
       window.IMP.init(prep.portone.imp_code);
 
       const payRsp = await new Promise<{ imp_uid?: string }>((resolve, reject) => {
@@ -745,6 +790,18 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
 
       writePendingPayment(null);
       setPendingExists(false);
+      trackMetaEvent(
+        "Purchase",
+        {
+          content_name: product.title,
+          content_ids: [product.slug],
+          content_type: "product",
+          value: Number(prep.amount_krw || product.price || 0),
+          currency: "KRW",
+          order_id: prep.order_id,
+        },
+        prep.order_id
+      );
       window.location.href = `/guest-report.html?token=${encodeURIComponent(
         comp.guest_token || prep.guest_token
       )}`;

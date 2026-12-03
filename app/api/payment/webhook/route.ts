@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAdminSupabase, getPortOneV1Payment, markOrderPaidFromPortOneV1 } from "@/lib/portone";
+import { sendMetaCapiPurchase } from "@/lib/meta-capi";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -36,7 +37,21 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, ignored: `STATUS_${payment.status || "UNKNOWN"}` });
     }
 
-    await markOrderPaidFromPortOneV1(sb, order, payment);
+    const updated = await markOrderPaidFromPortOneV1(sb, order, payment);
+
+    const payloadObj = (order.payment_payload && typeof order.payment_payload === "object" ? order.payment_payload : {}) as any;
+    const attr = payloadObj.attribution && typeof payloadObj.attribution === "object" ? payloadObj.attribution : {};
+    await sendMetaCapiPurchase({
+      orderId: String(updated.id),
+      amountKrw: Number(order.amount_krw || 0),
+      productSlug: String(payloadObj.storefront_slug || payloadObj.product_slug || "saju-report"),
+      productName: String(payloadObj.product_name || payloadObj.storefront_slug || "나의사주 리포트"),
+      email: order.guest_email || payloadObj.member_email || null,
+      sourceUrl: attr.landing_url || "https://saju.projectn.xyz/",
+      fbp: attr.fbp || null,
+      fbc: attr.fbc || null,
+    });
+
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     console.error("PORTONE_V1_WEBHOOK_ERROR", e);
