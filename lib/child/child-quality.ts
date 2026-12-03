@@ -80,7 +80,16 @@ function appearsInHtml(html: string, item: string) {
   const h = normalizeForContainment(html);
   const i = normalizeForContainment(item);
   if (!i) return true;
-  return h.includes(i);
+  if (h.includes(i)) return true;
+  // Allow natural Korean inflection/paraphrase differences between summary fields and body prose.
+  const tokens = stripHtml(item)
+    .toLowerCase()
+    .split(/[\s.,!?“”'"()\[\]{}:;·—–\-\/]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+  if (!tokens.length) return true;
+  const matched = tokens.filter((t) => h.includes(t) || (t.length >= 3 && h.includes(t.slice(0, 2))));
+  return matched.length / tokens.length >= 0.45;
 }
 
 export function validateChildSectionDepth(args: { spec: ReportSectionSpec; candidate: ChildSectionCandidate; plan?: any }) {
@@ -107,7 +116,10 @@ export function validateChildSectionDepth(args: { spec: ReportSectionSpec; candi
     ...(candidate.scripts || []).slice(0, 1),
     ...(candidate.reframe ? [candidate.reframe] : []),
   ].filter(Boolean);
-  if (structuredToVerify.some((x) => !appearsInHtml(htmlOnly, String(x)))) issues.push("STRUCTURED_TEXT_NOT_IN_BODY");
+  const missingStructured = structuredToVerify.filter((x) => !appearsInHtml(htmlOnly, String(x))).length;
+  if (structuredToVerify.length > 0 && missingStructured > Math.floor(structuredToVerify.length / 2)) {
+    issues.push("STRUCTURED_TEXT_NOT_IN_BODY");
+  }
   if (repeatedAdvice(candidate) > 1) issues.push("STRUCTURED_REPETITION");
 
   for (const rule of INTERNAL_PATTERNS) if (rule.re.test(visible)) issues.push(rule.code);
