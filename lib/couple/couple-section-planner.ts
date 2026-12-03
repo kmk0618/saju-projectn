@@ -64,7 +64,7 @@ ${args.question || "우리는 왜 끌리고 왜 부딪히며, 어떻게 하면 �
 ${JSON.stringify(coupleOwnershipPrompt(args.spec.section_no))}
 
 [이전에 사용한 설계 — 의미 중복 회피]
-${JSON.stringify(args.recentPlans.slice(-20))}
+${JSON.stringify(args.recentPlans.slice(-8))}
 
 [설계 규칙]
 1. 원시 사주값 → A가 느끼는 것 → A 행동 → B가 받아들이는 것 → B 행동 → 실제 생활 장면 → 오해 → 복구 행동으로 내려간다.

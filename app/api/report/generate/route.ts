@@ -243,14 +243,30 @@ function coerceBySchema(val: any, schema: any): any {
   return val;
 }
 
+function extractJsonObjectFromText(raw: string): any {
+  const cleaned = String(raw || "")
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1));
+    }
+    throw new Error("NO_JSON_OBJECT_FOUND");
+  }
+}
+
 async function anthropicJson(args: { system: string; user: string; schema: any; schemaName: string; maxTokens?: number; tier?: LlmTier }) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error("MISSING_ANTHROPIC_API_KEY");
   const model = args.tier === "pro" ? CLAUDE_SONNET_MODEL : CLAUDE_HAIKU_MODEL;
-  const toolName = String(args.schemaName || "structured_output")
-    .replace(/_\d+_/g, "_")
-    .replace(/[^a-zA-Z0-9_-]/g, "_")
-    .slice(0, 64) || "structured_output";
+  const cleanSchema = stripAnthropicGrammarTraps(args.schema);
+  const schemaInstruction = `\n\n[출력 형식 필수]\n설명·머리말·코드블록(\`\`\`) 없이, 반드시 아래 JSON Schema에 정확히 맞는 순수 JSON 객체 하나만 { 로 시작해 } 로 끝나게 출력하세요.\n${JSON.stringify(cleanSchema)}`;
   const controller = new AbortController();
   const timeout = setTimeout(
     () => controller.abort(),
@@ -269,17 +285,10 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
         model,
         stream: true,
         max_tokens: Math.min(Math.max(args.maxTokens || 8192, 3000), 16384),
-        system: [{ type: "text", text: args.system, cache_control: { type: "ephemeral" } }],
-        messages: [{ role: "user", content: args.user }],
-        tools: [
-          {
-            name: toolName,
-            description: "Return the structured JSON result strictly matching the schema.",
-            input_schema: stripAnthropicGrammarTraps(args.schema),
-            cache_control: { type: "ephemeral" },
-          },
+        system: [
+          { type: "text", text: args.system + schemaInstruction, cache_control: { type: "ephemeral" } },
         ],
-        tool_choice: { type: "tool", name: toolName },
+        messages: [{ role: "user", content: args.user }],
       }),
       signal: controller.signal,
     });
@@ -294,9 +303,7 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
     throw new Error(`ANTHROPIC_${resp.status}:${errRaw.slice(0, 1200)}`);
   }
 
-  const toolBuffers = new Map<number, string>();
   let textBuf = "";
-  let directToolInput: any = null;
   let stopReason = "";
   try {
     const reader = resp.body?.getReader();
@@ -316,20 +323,8 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
       if (ev?.type === "message_delta" && ev?.delta?.stop_reason) {
         stopReason = String(ev.delta.stop_reason);
       }
-      if (ev?.type === "content_block_start" && ev?.content_block?.type === "tool_use") {
-        const idx = Number(ev.index ?? 0);
-        if (!toolBuffers.has(idx)) toolBuffers.set(idx, "");
-        if (ev?.content_block?.input && Object.keys(ev.content_block.input).length > 0 && !directToolInput) {
-          directToolInput = ev.content_block.input;
-        }
-      }
-      if (ev?.type === "content_block_delta") {
-        const idx = Number(ev.index ?? 0);
-        if (ev?.delta?.type === "input_json_delta" && typeof ev.delta.partial_json === "string") {
-          toolBuffers.set(idx, (toolBuffers.get(idx) || "") + ev.delta.partial_json);
-        } else if (ev?.delta?.type === "text_delta" && typeof ev.delta.text === "string") {
-          textBuf += ev.delta.text;
-        }
+      if (ev?.type === "content_block_delta" && ev?.delta?.type === "text_delta" && typeof ev.delta.text === "string") {
+        textBuf += ev.delta.text;
       }
     };
     while (true) {
@@ -353,20 +348,9 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
     clearTimeout(timeout);
   }
 
-  for (const rawBuf of toolBuffers.values()) {
-    const trimmed = rawBuf.trim();
-    if (!trimmed) continue;
-    try { return coerceBySchema(JSON.parse(trimmed), args.schema); } catch { /* try next or report below */ }
-  }
-  const firstToolRaw = [...toolBuffers.values()].find((v) => v.trim())?.trim() || "";
-  if (firstToolRaw) {
-    throw new Error(`ANTHROPIC_TOOL_JSON_PARSE_FAILED(stop=${stopReason},len=${firstToolRaw.length}):${firstToolRaw.slice(0, 180)}...${firstToolRaw.slice(-180)}`);
-  }
-  if (directToolInput) return coerceBySchema(directToolInput, args.schema);
   if (textBuf.trim()) {
-    const cleaned = textBuf.trim().replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-    try { return coerceBySchema(JSON.parse(cleaned), args.schema); }
-    catch { throw new Error(`ANTHROPIC_OUTPUT_PARSE_FAILED(stop=${stopReason}):${cleaned.slice(0, 300)}`); }
+    try { return coerceBySchema(extractJsonObjectFromText(textBuf), args.schema); }
+    catch { throw new Error(`ANTHROPIC_OUTPUT_PARSE_FAILED(stop=${stopReason},len=${textBuf.length}):${textBuf.slice(0, 180)}...${textBuf.slice(-180)}`); }
   }
   throw new Error(`ANTHROPIC_EMPTY_OUTPUT(stop=${stopReason})`);
 }
