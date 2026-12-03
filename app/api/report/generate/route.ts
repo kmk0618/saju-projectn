@@ -28,7 +28,7 @@ export const maxDuration = 300;
 const PARALLEL_WORKERS = 12;
 const ANTHROPIC_PARALLEL_WORKERS = 4;
 const OPENAI_TIMEOUT_MS = 75_000;
-const ANTHROPIC_TIMEOUT_MS = 140_000;
+const ANTHROPIC_TIMEOUT_MS = 95_000;
 // 새 작업을 시작하는 시간 한도. 한 SECTION이 생성+재작성까지 최악의 경우 약 150초 걸릴 수 있어
 // Vercel 300초 제한 안에 안전하게 끝나도록 110초까지만 새 작업을 투입한다.
 const WORK_START_CUTOFF_MS = 110_000;
@@ -189,7 +189,10 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error("MISSING_ANTHROPIC_API_KEY");
   const model = args.tier === "pro" ? CLAUDE_SONNET_MODEL : CLAUDE_HAIKU_MODEL;
-  const toolName = String(args.schemaName || "structured_output").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "structured_output";
+  const toolName = String(args.schemaName || "structured_output")
+    .replace(/_\d+_/g, "_")
+    .replace(/[^a-zA-Z0-9_-]/g, "_")
+    .slice(0, 64) || "structured_output";
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ANTHROPIC_TIMEOUT_MS);
   let resp: Response;
@@ -211,6 +214,7 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
             name: toolName,
             description: "Return the structured JSON result strictly matching the schema.",
             input_schema: args.schema,
+            cache_control: { type: "ephemeral" },
           },
         ],
         tool_choice: { type: "tool", name: toolName },
@@ -1221,8 +1225,10 @@ async function runGenerationSlice(token: string, requestUrl: string) {
           : { ok: true, issues: [] as string[] };
       let rewriteCount = 0;
 
-      const MAX_REWRITES = (config.key === "child" || config.key === "couple" || config.key === "life") ? 4 : 1;
-      while ((!validation.ok || !customerValidation.ok || !depthValidation.ok) && rewriteCount < MAX_REWRITES) {
+      const MAX_REWRITES = resolveLlmProvider() === "anthropic"
+        ? 2
+        : (config.key === "child" || config.key === "couple" || config.key === "life") ? 4 : 1;
+      while ((!validation.ok || !customerValidation.ok || !depthValidation.ok) && rewriteCount < MAX_REWRITES && (Date.now() - startedAt < 210_000)) {
         const allIssues = [...validation.issues, ...customerValidation.issues, ...depthValidation.issues];
         if (config.key === "child") {
           // If the plan itself caused shallow output, rebuild it once before the final rewrite attempts.
