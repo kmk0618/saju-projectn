@@ -186,6 +186,19 @@ function stripUnsupportedGeminiSchemaFields(node: any): any {
   return out;
 }
 
+function stripAnthropicGrammarTraps(node: any): any {
+  if (Array.isArray(node)) return node.map(stripAnthropicGrammarTraps);
+  if (!node || typeof node !== "object") return node;
+  const out: any = {};
+  for (const [k, v] of Object.entries(node)) {
+    // minItems/maxItems can trigger whitespace stall loops in constrained tool_use grammars
+    // when prompt counts differ (e.g. S41 asks 8 scenarios while schema says maxItems:5).
+    if (k === "minItems" || k === "maxItems") continue;
+    out[k] = stripAnthropicGrammarTraps(v);
+  }
+  return out;
+}
+
 function coerceBySchema(val: any, schema: any): any {
   if (!schema || typeof schema !== "object") return val;
   if (schema.type === "array") {
@@ -262,7 +275,7 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
           {
             name: toolName,
             description: "Return the structured JSON result strictly matching the schema.",
-            input_schema: args.schema,
+            input_schema: stripAnthropicGrammarTraps(args.schema),
             cache_control: { type: "ephemeral" },
           },
         ],
