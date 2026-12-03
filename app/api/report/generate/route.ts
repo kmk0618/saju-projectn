@@ -254,6 +254,7 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
       },
       body: JSON.stringify({
         model,
+        stream: true,
         max_tokens: Math.min(Math.max(args.maxTokens || 10000, 10000), 14000),
         system: [{ type: "text", text: args.system, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: args.user }],
@@ -272,21 +273,66 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
   } catch (e: any) {
     if (e?.name === "AbortError") throw new Error("ANTHROPIC_TIMEOUT");
     throw e;
+  }
+
+  if (!resp.ok) {
+    clearTimeout(timeout);
+    const errRaw = await resp.text().catch(() => "");
+    throw new Error(`ANTHROPIC_${resp.status}:${errRaw.slice(0, 1200)}`);
+  }
+
+  let toolJsonBuf = "";
+  let textBuf = "";
+  let directToolInput: any = null;
+  try {
+    const reader = resp.body?.getReader();
+    if (!reader) throw new Error("ANTHROPIC_NO_STREAM_BODY");
+    const decoder = new TextDecoder();
+    let sseBuf = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sseBuf += decoder.decode(value, { stream: true });
+      let nlIdx: number;
+      while ((nlIdx = sseBuf.indexOf("\n")) !== -1) {
+        const line = sseBuf.slice(0, nlIdx).trim();
+        sseBuf = sseBuf.slice(nlIdx + 1);
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        let ev: any;
+        try { ev = JSON.parse(payload); } catch { continue; }
+        if (ev?.type === "error") {
+          throw new Error(`ANTHROPIC_STREAM_ERROR:${JSON.stringify(ev.error || ev).slice(0, 500)}`);
+        }
+        if (ev?.type === "content_block_start" && ev?.content_block?.type === "tool_use" && ev?.content_block?.input && Object.keys(ev.content_block.input).length > 0) {
+          directToolInput = ev.content_block.input;
+        }
+        if (ev?.type === "content_block_delta") {
+          if (ev?.delta?.type === "input_json_delta" && typeof ev.delta.partial_json === "string") {
+            toolJsonBuf += ev.delta.partial_json;
+          } else if (ev?.delta?.type === "text_delta" && typeof ev.delta.text === "string") {
+            textBuf += ev.delta.text;
+          }
+        }
+      }
+    }
+  } catch (e: any) {
+    if (e?.name === "AbortError") throw new Error("ANTHROPIC_TIMEOUT");
+    throw e;
   } finally {
     clearTimeout(timeout);
   }
 
-  const raw = await resp.text();
-  if (!resp.ok) throw new Error(`ANTHROPIC_${resp.status}:${raw.slice(0, 1200)}`);
-  let data: any;
-  try { data = JSON.parse(raw); } catch { throw new Error("ANTHROPIC_RESPONSE_NOT_JSON"); }
-  const blocks = Array.isArray(data?.content) ? data.content : [];
-  const toolUse = blocks.find((b: any) => b?.type === "tool_use" && b?.input && typeof b.input === "object");
-  if (toolUse?.input) return coerceBySchema(toolUse.input, args.schema);
-  const textBlock = blocks.find((b: any) => b?.type === "text" && typeof b?.text === "string")?.text?.trim();
-  if (textBlock) {
-    const cleaned = textBlock.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-    try { return coerceBySchema(JSON.parse(cleaned), args.schema); } catch { throw new Error("ANTHROPIC_OUTPUT_PARSE_FAILED:" + cleaned.slice(0, 400)); }
+  if (toolJsonBuf.trim()) {
+    try { return coerceBySchema(JSON.parse(toolJsonBuf), args.schema); }
+    catch { throw new Error("ANTHROPIC_TOOL_JSON_PARSE_FAILED:" + toolJsonBuf.slice(0, 400)); }
+  }
+  if (directToolInput) return coerceBySchema(directToolInput, args.schema);
+  if (textBuf.trim()) {
+    const cleaned = textBuf.trim().replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+    try { return coerceBySchema(JSON.parse(cleaned), args.schema); }
+    catch { throw new Error("ANTHROPIC_OUTPUT_PARSE_FAILED:" + cleaned.slice(0, 400)); }
   }
   throw new Error("ANTHROPIC_EMPTY_OUTPUT");
 }
