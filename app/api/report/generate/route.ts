@@ -281,41 +281,57 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
     throw new Error(`ANTHROPIC_${resp.status}:${errRaw.slice(0, 1200)}`);
   }
 
-  let toolJsonBuf = "";
+  const toolBuffers = new Map<number, string>();
   let textBuf = "";
   let directToolInput: any = null;
+  let stopReason = "";
   try {
     const reader = resp.body?.getReader();
     if (!reader) throw new Error("ANTHROPIC_NO_STREAM_BODY");
     const decoder = new TextDecoder();
     let sseBuf = "";
+    const processLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") return;
+      let ev: any;
+      try { ev = JSON.parse(payload); } catch { return; }
+      if (ev?.type === "error") {
+        throw new Error(`ANTHROPIC_STREAM_ERROR:${JSON.stringify(ev.error || ev).slice(0, 500)}`);
+      }
+      if (ev?.type === "message_delta" && ev?.delta?.stop_reason) {
+        stopReason = String(ev.delta.stop_reason);
+      }
+      if (ev?.type === "content_block_start" && ev?.content_block?.type === "tool_use") {
+        const idx = Number(ev.index ?? 0);
+        if (!toolBuffers.has(idx)) toolBuffers.set(idx, "");
+        if (ev?.content_block?.input && Object.keys(ev.content_block.input).length > 0 && !directToolInput) {
+          directToolInput = ev.content_block.input;
+        }
+      }
+      if (ev?.type === "content_block_delta") {
+        const idx = Number(ev.index ?? 0);
+        if (ev?.delta?.type === "input_json_delta" && typeof ev.delta.partial_json === "string") {
+          toolBuffers.set(idx, (toolBuffers.get(idx) || "") + ev.delta.partial_json);
+        } else if (ev?.delta?.type === "text_delta" && typeof ev.delta.text === "string") {
+          textBuf += ev.delta.text;
+        }
+      }
+    };
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       sseBuf += decoder.decode(value, { stream: true });
       let nlIdx: number;
       while ((nlIdx = sseBuf.indexOf("\n")) !== -1) {
-        const line = sseBuf.slice(0, nlIdx).trim();
+        processLine(sseBuf.slice(0, nlIdx));
         sseBuf = sseBuf.slice(nlIdx + 1);
-        if (!line.startsWith("data:")) continue;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === "[DONE]") continue;
-        let ev: any;
-        try { ev = JSON.parse(payload); } catch { continue; }
-        if (ev?.type === "error") {
-          throw new Error(`ANTHROPIC_STREAM_ERROR:${JSON.stringify(ev.error || ev).slice(0, 500)}`);
-        }
-        if (ev?.type === "content_block_start" && ev?.content_block?.type === "tool_use" && ev?.content_block?.input && Object.keys(ev.content_block.input).length > 0) {
-          directToolInput = ev.content_block.input;
-        }
-        if (ev?.type === "content_block_delta") {
-          if (ev?.delta?.type === "input_json_delta" && typeof ev.delta.partial_json === "string") {
-            toolJsonBuf += ev.delta.partial_json;
-          } else if (ev?.delta?.type === "text_delta" && typeof ev.delta.text === "string") {
-            textBuf += ev.delta.text;
-          }
-        }
       }
+    }
+    sseBuf += decoder.decode();
+    if (sseBuf.trim()) {
+      for (const rem of sseBuf.split("\n")) processLine(rem);
     }
   } catch (e: any) {
     if (e?.name === "AbortError") throw new Error("ANTHROPIC_TIMEOUT");
@@ -324,17 +340,22 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
     clearTimeout(timeout);
   }
 
-  if (toolJsonBuf.trim()) {
-    try { return coerceBySchema(JSON.parse(toolJsonBuf), args.schema); }
-    catch { throw new Error("ANTHROPIC_TOOL_JSON_PARSE_FAILED:" + toolJsonBuf.slice(0, 400)); }
+  for (const rawBuf of toolBuffers.values()) {
+    const trimmed = rawBuf.trim();
+    if (!trimmed) continue;
+    try { return coerceBySchema(JSON.parse(trimmed), args.schema); } catch { /* try next or report below */ }
+  }
+  const firstToolRaw = [...toolBuffers.values()].find((v) => v.trim())?.trim() || "";
+  if (firstToolRaw) {
+    throw new Error(`ANTHROPIC_TOOL_JSON_PARSE_FAILED(stop=${stopReason},len=${firstToolRaw.length}):${firstToolRaw.slice(0, 180)}...${firstToolRaw.slice(-180)}`);
   }
   if (directToolInput) return coerceBySchema(directToolInput, args.schema);
   if (textBuf.trim()) {
     const cleaned = textBuf.trim().replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
     try { return coerceBySchema(JSON.parse(cleaned), args.schema); }
-    catch { throw new Error("ANTHROPIC_OUTPUT_PARSE_FAILED:" + cleaned.slice(0, 400)); }
+    catch { throw new Error(`ANTHROPIC_OUTPUT_PARSE_FAILED(stop=${stopReason}):${cleaned.slice(0, 300)}`); }
   }
-  throw new Error("ANTHROPIC_EMPTY_OUTPUT");
+  throw new Error(`ANTHROPIC_EMPTY_OUTPUT(stop=${stopReason})`);
 }
 
 async function geminiJson(args: { system: string; user: string; schema: any; schemaName: string; maxTokens?: number; tier?: LlmTier }) {
