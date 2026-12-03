@@ -494,7 +494,7 @@ async function generateCoupleSection(args: {
   previousCandidate?: any;
   issues?: string[];
 }) {
-  const isProSection = [1, 41, 50].includes(args.spec.section_no);
+  const isProSection = [1, 50].includes(args.spec.section_no);
   return openAIJson({
     system: "당신은 두 사람이 함께 읽는 유료 부부궁합 심층 리포트의 전문 해설가입니다. 한 사람 탓으로 몰지 않고 관계 상호작용, 실제 생활 장면, 복구 행동과 대화문까지 구체적으로 씁니다.",
     user: buildCoupleSectionGenerationPrompt(args),
