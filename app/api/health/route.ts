@@ -19,6 +19,7 @@ export async function GET() {
     meta_pixel_configured: Boolean((process.env.NEXT_PUBLIC_META_PIXEL_ID || "").trim()),
     meta_capi_configured: Boolean((process.env.META_CAPI_ACCESS_TOKEN || "").trim()),
     meta_domain_verified_tag: Boolean((process.env.NEXT_PUBLIC_META_DOMAIN_VERIFICATION || "").trim()),
+    telegram_alert_configured: Boolean((process.env.TELEGRAM_BOT_TOKEN || "").trim() && (process.env.TELEGRAM_CHAT_ID || "").trim()),
     timestamp: new Date().toISOString(),
   });
 }

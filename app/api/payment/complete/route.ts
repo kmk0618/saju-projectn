@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAdminSupabase, getPortOneV1Payment, getPortOneV1PaymentForOrder, markOrderPaidFromPortOneV1 } from "@/lib/portone";
 import { sendMetaCapiPurchase } from "@/lib/meta-capi";
+import { sendTelegramPaymentAlert } from "@/lib/telegram-notify";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -60,18 +61,32 @@ export async function POST(req: Request) {
     const payloadObj = (order.payment_payload && typeof order.payment_payload === "object" ? order.payment_payload : {}) as any;
     const attr = payloadObj.attribution && typeof payloadObj.attribution === "object" ? payloadObj.attribution : {};
     const forwardedFor = (req.headers.get("x-forwarded-for") || "").split(",")[0]?.trim() || null;
-    await sendMetaCapiPurchase({
-      orderId: String(updated.id),
-      amountKrw: Number(order.amount_krw || 0),
-      productSlug: String(payloadObj.storefront_slug || payloadObj.product_slug || "saju-report"),
-      productName: String(payloadObj.product_name || payloadObj.storefront_slug || "나의사주 리포트"),
-      email: order.guest_email || payloadObj.member_email || null,
-      clientIp: forwardedFor,
-      userAgent: req.headers.get("user-agent"),
-      sourceUrl: attr.landing_url || req.headers.get("referer") || "https://saju.projectn.xyz/",
-      fbp: attr.fbp || null,
-      fbc: attr.fbc || null,
-    });
+    await Promise.allSettled([
+      sendMetaCapiPurchase({
+        orderId: String(updated.id),
+        amountKrw: Number(order.amount_krw || 0),
+        productSlug: String(payloadObj.storefront_slug || payloadObj.product_slug || "saju-report"),
+        productName: String(payloadObj.product_name || payloadObj.storefront_slug || "나의사주 리포트"),
+        email: order.guest_email || payloadObj.member_email || null,
+        clientIp: forwardedFor,
+        userAgent: req.headers.get("user-agent"),
+        sourceUrl: attr.landing_url || req.headers.get("referer") || "https://saju.projectn.xyz/",
+        fbp: attr.fbp || null,
+        fbc: attr.fbc || null,
+      }),
+      sendTelegramPaymentAlert({
+        orderId: String(updated.id),
+        merchantUid: String(order.merchant_uid),
+        amountKrw: Number(order.amount_krw || 0),
+        productSlug: String(payloadObj.storefront_slug || payloadObj.product_slug || "saju-report"),
+        productName: String(payloadObj.product_name || payloadObj.storefront_slug || "나의사주 리포트"),
+        customerEmail: order.guest_email || payloadObj.member_email || null,
+        utmSource: attr.utm_source || null,
+        utmCampaign: attr.utm_campaign || null,
+        utmContent: attr.utm_content || null,
+        source: "complete",
+      }),
+    ]);
 
     return J({
       ok: true,
