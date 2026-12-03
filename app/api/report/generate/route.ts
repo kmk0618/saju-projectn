@@ -26,9 +26,9 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 const PARALLEL_WORKERS = 12;
-const ANTHROPIC_PARALLEL_WORKERS = 6;
+const ANTHROPIC_PARALLEL_WORKERS = 4;
 const OPENAI_TIMEOUT_MS = 75_000;
-const ANTHROPIC_TIMEOUT_MS = 115_000;
+const ANTHROPIC_TIMEOUT_MS = 140_000;
 // 새 작업을 시작하는 시간 한도. 한 SECTION이 생성+재작성까지 최악의 경우 약 150초 걸릴 수 있어
 // Vercel 300초 제한 안에 안전하게 끝나도록 110초까지만 새 작업을 투입한다.
 const WORK_START_CUTOFF_MS = 110_000;
@@ -391,7 +391,7 @@ async function generateChildSection(args: {
   if (args.previousCandidate) {
     prompt += `\n\n[이전 초안 — 아래 문제를 해결해 전면 재작성]\n실패 이유: ${(args.issues || []).join(", ")}\n${JSON.stringify(args.previousCandidate)}`;
   }
-  const isProSection = args.spec.depth === "critical" || [1, 43, 44, 49, 50].includes(args.spec.section_no);
+  const isProSection = [1, 43, 50].includes(args.spec.section_no);
   return openAIJson({
     system: "당신은 부모가 읽는 유료 자녀사주 심층 리포트의 전문 해설가입니다. 내부 제작과정은 숨기고, 실제 생활 장면과 부모 행동까지 깊게 연결합니다.",
     user: prompt,
@@ -442,7 +442,7 @@ async function generateCoupleSection(args: {
   previousCandidate?: any;
   issues?: string[];
 }) {
-  const isProSection = args.spec.depth === "critical" || [1, 41, 43, 49, 50].includes(args.spec.section_no);
+  const isProSection = [1, 41, 50].includes(args.spec.section_no);
   return openAIJson({
     system: "당신은 두 사람이 함께 읽는 유료 부부궁합 심층 리포트의 전문 해설가입니다. 한 사람 탓으로 몰지 않고 관계 상호작용, 실제 생활 장면, 복구 행동과 대화문까지 구체적으로 씁니다.",
     user: buildCoupleSectionGenerationPrompt(args),
@@ -499,7 +499,7 @@ async function generateSectionBatch(args: {
     properties: { sections: { type: "array", items: sectionItemSchema } },
     required: ["sections"],
   };
-  const hasProSpec = args.specs.some((s) => s.depth === "critical" || [1, 24, 49, 50].includes(s.section_no));
+  const hasProSpec = args.specs.some((s) => [1, 24, 50].includes(s.section_no));
   const parsed = await openAIJson({
     system: "당신은 대한민국 유료 개인 사주책의 전문 해설가이자 편집자입니다. 계산하지 말고 확정된 사실값만 사용합니다. 고객에게는 자료가 제시·제공되었다고 설명하지 말고 사실과 해석을 직접 서술합니다. AQUA 수준의 정보 밀도와 편집 흐름을 따르되 문장을 복제하지 않습니다.",
     user: buildSectionPrompt(args),
