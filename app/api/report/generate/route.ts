@@ -1,6 +1,9 @@
 import { NextResponse, after } from "next/server";
 import { sendTelegramErrorAlert } from "@/lib/telegram-notify";
 import { createClient } from "@supabase/supabase-js";
+import { claimGeneration, releaseGeneration } from "@/lib/generation-lock";
+import { claimDispatchedJob, enqueueReportJob, settleReportJob, type ReportJob } from "@/lib/report-jobs";
+import { reportState } from "@/lib/report-state";
 import { calcSaju, calcLuckData } from "@/lib/saju-engine";
 import { type ReportSectionSpec } from "@/lib/report-spec";
 import { getReportCategoryConfig, type ReportCategoryConfig } from "@/lib/report-categories";
@@ -471,7 +474,7 @@ async function generateChildNarrative(calcCtx: any, meaningContext: any, questio
     user: buildChildNarrativePrompt({ calcContext: calcCtx, meaningContext, question }),
     schema: CHILD_NARRATIVE_SCHEMA,
     schemaName: "child_narrative_v2",
-    maxTokens: 6500,
+    maxTokens: 16000,
     tier: "pro",
   });
 }
@@ -489,7 +492,7 @@ async function planChildSection(args: {
     user: buildChildSectionPlanPrompt(args),
     schema: CHILD_SECTION_PLAN_SCHEMA,
     schemaName: `child_section_${args.spec.section_no}_plan`,
-    maxTokens: 10000,
+    maxTokens: 14000,
     tier: "fast",
   });
 }
@@ -526,7 +529,7 @@ async function generateCoupleNarrative(aCtx: any, bCtx: any, coupleFacts: any, m
     user: buildCoupleNarrativePrompt({ a: aCtx, b: bCtx, couple: coupleFacts, meaning: meaningContext, question }),
     schema: COUPLE_NARRATIVE_SCHEMA,
     schemaName: "couple_narrative_v2",
-    maxTokens: 7500,
+    maxTokens: 16000,
     tier: "pro",
   });
 }
@@ -544,7 +547,7 @@ async function planCoupleSection(args: {
     user: buildCoupleSectionPlanPrompt(args),
     schema: COUPLE_SECTION_PLAN_SCHEMA,
     schemaName: `couple_section_${args.spec.section_no}_plan`,
-    maxTokens: 10000,
+    maxTokens: 14000,
     tier: "fast",
   });
 }
@@ -595,7 +598,7 @@ async function generateNarrative(calcCtx: any, question: string, category: strin
     user: buildPersonNarrativePrompt(calcCtx, question, category, config.title, config.focus),
     schema,
     schemaName: "person_narrative",
-    maxTokens: 5000,
+    maxTokens: 14000,
     tier: "pro",
   });
 }
@@ -622,7 +625,7 @@ async function generateSectionBatch(args: {
     user: buildSectionPrompt(args),
     schema,
     schemaName: "saju_report_sections",
-    maxTokens: 12000,
+    maxTokens: 20000,
     tier: hasProSpec ? "pro" : "fast",
   });
   return Array.isArray(parsed?.sections) ? parsed.sections : [];
@@ -653,7 +656,7 @@ async function rewriteSection(args: {
     }),
     schema,
     schemaName: "saju_report_rewrite",
-    maxTokens: 7000,
+    maxTokens: 16000,
     tier: "fast",
   });
 }
@@ -918,6 +921,32 @@ async function loadOrderForToken(sb: any, token: string) {
   return order;
 }
 
+async function loadOrderForId(sb: any, orderId: string) {
+  const { data: order, error } = await sb
+    .from("orders")
+    .select("id,user_id,product_id,birth_profile_id,question_id,status,payment_payload,guest_access_token,products(slug,name,report_type)")
+    .eq("id", orderId)
+    .maybeSingle();
+  if (error || !order) throw new Error("ORDER_NOT_FOUND");
+  if (order.status !== "paid") throw new Error("ORDER_NOT_PAID");
+  return order;
+}
+
+async function markReportJobCompleted(sb: any, orderId: string) {
+  try {
+    await sb
+      .from("report_jobs")
+      .update({
+        status: "completed",
+        last_error: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("order_id", orderId);
+  } catch (e) {
+    console.error("REPORT_JOB_COMPLETE_SYNC_FAILED", e);
+  }
+}
+
 async function kickWorker(generateUrl: string, token: string) {
   try {
     const resp = await fetch(generateUrl, {
@@ -1076,16 +1105,24 @@ async function updateProgressNow(sb: any, reportId: string, narrative: any, conf
   return { completed, done, progress };
 }
 
-async function runGenerationSlice(token: string, requestUrl: string) {
+async function runGenerationSlice(token: string, requestUrl: string, opts?: { chainNext?: boolean }) {
   const sb = admin();
   const generateUrl = new URL("/api/report/generate", requestUrl).toString();
   const pdfUrl = new URL(`/api/report/pdf?token=${encodeURIComponent(token)}`, requestUrl).toString();
   const startedAt = Date.now();
   const failures: string[] = [];
+  const chainNext = opts?.chainNext !== false;
   let acceptedCount = 0;
+  let heldOrder: any = null;
+  let lease: any = null;
+  let continueWork = false;
 
   try {
     const order = await loadOrderForToken(sb, token);
+    lease = await claimGeneration(sb, order);
+    if (!lease) return { busy: true };
+    heldOrder = order;
+
     const rawInput = (order.payment_payload as any)?.guest_input || {};
     const input = normalizeInput(rawInput);
     const config = getReportCategoryConfig(order.products, input);
@@ -1094,7 +1131,8 @@ async function runGenerationSlice(token: string, requestUrl: string) {
     let currentJson: any = report.report_json || {};
 
     if (report.status === "completed" && currentJson.pdf_storage_path && currentJson.pdf_ready !== false) {
-      return;
+      await markReportJobCompleted(sb, order.id);
+      return { ready: true };
     }
 
     const primaryCtx = calcContext(init.calcRow.calculation_json, input);
@@ -1197,8 +1235,8 @@ async function runGenerationSlice(token: string, requestUrl: string) {
     if (!missing.length) {
       const finalRepair = await repairCoupleFinalAuditIfNeeded(sb, report, config, narrative, currentJson);
       if (finalRepair.repaired) {
-        await kickWorker(generateUrl, token);
-        return;
+        continueWork = true;
+        return { ready: false };
       }
       await updateProgressNow(sb, report.id, narrative, config, { background_last_error: null });
       const pdfResp = await fetch(pdfUrl, { cache: "no-store" });
@@ -1216,7 +1254,8 @@ async function runGenerationSlice(token: string, requestUrl: string) {
         },
         error_message: null,
       }).eq("id", report.id);
-      return;
+      await markReportJobCompleted(sb, order.id);
+      return { ready: true };
     }
 
     const previousCandidates = (existingRows || []).map(qualityCandidateFromRow);
@@ -1470,8 +1509,8 @@ async function runGenerationSlice(token: string, requestUrl: string) {
     if (state.done) {
       const finalRepair = await repairCoupleFinalAuditIfNeeded(sb, report, config, narrative, currentJson);
       if (finalRepair.repaired) {
-        await kickWorker(generateUrl, token);
-        return;
+        continueWork = true;
+        return { ready: false };
       }
       const pdfResp = await fetch(pdfUrl, { cache: "no-store" });
       if (!pdfResp.ok) {
@@ -1488,7 +1527,8 @@ async function runGenerationSlice(token: string, requestUrl: string) {
         },
         error_message: null,
       }).eq("id", report.id);
-      return;
+      await markReportJobCompleted(sb, order.id);
+      return { ready: true };
     }
 
     const noProgressCount = acceptedCount ? 0 : Number(currentJson.background_no_progress_count || 0) + 1;
@@ -1506,8 +1546,8 @@ async function runGenerationSlice(token: string, requestUrl: string) {
 
     if (noProgressCount < 6) {
       // 다음 invocation은 즉시 202를 반환하고 자체 after()에서 다음 slice를 실행한다.
-      // 따라서 현재 invocation이 자식 작업 완료까지 기다리면서 300초를 초과하지 않는다.
-      await kickWorker(generateUrl, token);
+      // 락을 먼저 해제한 뒤 finally에서 kickWorker를 호출한다.
+      continueWork = true;
     } else {
       await sendTelegramErrorAlert({
         area: "리포트 자동 생성 중단 (/api/report/generate)",
@@ -1515,6 +1555,7 @@ async function runGenerationSlice(token: string, requestUrl: string) {
         errorMessage: failures.length ? failures.join(" | ") : "연속 6회 무진행으로 자동 생성 중단",
       });
     }
+    return { ready: false };
   } catch (e: any) {
     console.error("REPORT_BACKGROUND_SLICE_ERROR", e);
     await sendTelegramErrorAlert({
@@ -1540,6 +1581,52 @@ async function runGenerationSlice(token: string, requestUrl: string) {
     } catch (inner) {
       console.error("REPORT_BACKGROUND_ERROR_SAVE_FAILED", inner);
     }
+    if (!chainNext) throw e;
+    return { ready: false, error: e?.message || String(e) };
+  } finally {
+    if (heldOrder && lease) {
+      await releaseGeneration(sb, heldOrder.id, lease.id).catch((err) => {
+        console.error("GENERATION_UNLOCK_ERROR", err);
+      });
+    }
+    if (continueWork && chainNext) {
+      await kickWorker(generateUrl, token);
+    }
+  }
+}
+
+async function runQueuedGeneration(job: ReportJob, token: string, requestUrl: string) {
+  const sb = admin();
+  let failure: string | undefined;
+  let busy = false;
+  try {
+    const result = await runGenerationSlice(token, requestUrl, { chainNext: false });
+    busy = result?.busy === true;
+  } catch (e: any) {
+    failure = e?.message || String(e);
+  }
+  const order = await loadOrderForToken(sb, token);
+  const { data: report, error } = await sb.from("reports").select("*").eq("order_id", order.id)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (error) throw new Error("REPORT_QUEUE_RESULT_LOOKUP_FAILED");
+  const state = reportState(report, order.products);
+  const permanent = /LEGACY_REPORT_REVIEW_REQUIRED|FINAL_AUDIT_REPAIR_EXHAUSTED|PDF_.*CONTENT_AUDIT_FAILED/.test(failure || "")
+    || Number(report?.report_json?.background_no_progress_count) >= 6;
+  const decision = await settleReportJob(sb, job, { ready: state.ready, error: failure, permanent, busy });
+  if (report && !state.ready && !busy) {
+    const j = report.report_json || {};
+    const { error: saveError } = await sb.from("reports").update({
+      error_message: decision.status === "failed"
+        ? "자동 복구 횟수를 초과했습니다. 기존 내용은 보존되어 있습니다. 다시 시도하거나 고객센터로 문의해 주세요."
+        : null,
+      report_json: {
+        ...j,
+        background_running: decision.status === "queued",
+        background_heartbeat_at: Date.now(),
+        background_last_error: failure || j.background_last_error || null,
+      },
+    }).eq("id", report.id);
+    if (saveError) console.error("REPORT_QUEUE_STATUS_SAVE_FAILED", saveError.message);
   }
 }
 
@@ -1547,17 +1634,41 @@ export async function POST(req: Request) {
   const sb = admin();
   try {
     const body = await req.json().catch(() => ({}));
+    const dispatchId = String(body?.dispatch_id || "").trim();
+    const orderId = String(body?.order_id || "").trim();
     const token = String(body?.token || "").trim();
     const internal = body?.internal === true;
     const background = body?.background === true;
+    const retry = body?.retry === true;
+
+    // 1) Supabase pg_cron 스케줄러(report_private.dispatch_reports)의 내구성 디스패치 처리
+    if (dispatchId) {
+      if (!/^[0-9a-fA-F-]{36}$/.test(dispatchId)) return J({ ok: false, error: "INVALID_DISPATCH" }, 403);
+      let order: any = null;
+      if (/^[0-9a-fA-F-]{36}$/.test(orderId)) {
+        order = await loadOrderForId(sb, orderId);
+      } else if (/^[0-9a-fA-F-]{36}$/.test(token)) {
+        order = await loadOrderForToken(sb, token);
+      } else {
+        return J({ ok: false, error: "INVALID_DISPATCH_TARGET" }, 400);
+      }
+      if (!order.guest_access_token) return J({ ok: false, error: "ORDER_TOKEN_MISSING" }, 409);
+      const job = await claimDispatchedJob(sb, order.id, dispatchId);
+      if (!job) return J({ ok: false, error: "INVALID_DISPATCH" }, 403);
+      after(async () => {
+        await runQueuedGeneration(job, order.guest_access_token, req.url);
+      });
+      return J({ ok: true, status: "dispatched" }, 202);
+    }
+
     if (!/^[0-9a-fA-F-]{36}$/.test(token)) return J({ ok: false, error: "INVALID_TOKEN" }, 400);
 
     if (internal) {
       if (req.headers.get("x-report-worker") !== "1") return J({ ok: false, error: "WORKER_ONLY" }, 403);
       // 중요: 내부 체인 호출은 오래 일하지 않고 즉시 202를 반환한다.
-      // 실제 12병렬 작업은 이 invocation의 after()에서 실행되므로 부모 self-fetch가 자식 완료를 기다리지 않는다.
+      // 실제 병렬 작업은 이 invocation의 after()에서 실행되므로 부모 self-fetch가 자식 완료를 기다리지 않는다.
       after(async () => {
-        await runGenerationSlice(token, req.url);
+        await runGenerationSlice(token, req.url, { chainNext: true });
       });
       return J({ ok: true, status: "worker_accepted" }, 202);
     }
@@ -1571,6 +1682,7 @@ export async function POST(req: Request) {
     const currentJson: any = report.report_json || {};
 
     if (report.status === "completed" && currentJson.pdf_storage_path && currentJson.pdf_ready !== false) {
+      await markReportJobCompleted(sb, order.id);
       return J({
         ok: true,
         status: "completed",
@@ -1587,8 +1699,23 @@ export async function POST(req: Request) {
     const progress = Math.min(95, Math.max(Number(currentJson.progress || 12), Math.round(24 + (completed / totalSections) * 70)));
 
     if (background) {
+      // report_jobs가 failed 상태여도 재시도 요청(retry)이면 큐를 복구해 guest-report 화면이 failed에 갇히지 않게 한다.
+      await enqueueReportJob(sb, order.id, retry).catch((err) => {
+        console.error("REPORT_JOB_ENQUEUE_SYNC_ERROR", err);
+      });
+      if (retry) {
+        // manual_retries 한도에 걸렸더라도 강제 복구 가능하도록 failed → queued 보정
+        await sb.from("report_jobs").update({
+          status: "queued",
+          failure_count: 0,
+          last_error: null,
+          next_attempt_at: new Date(Date.now() + 7 * 60_000).toISOString(),
+          updated_at: new Date().toISOString(),
+        }).eq("order_id", order.id).eq("status", "failed");
+      }
+
       const heartbeatAt = Number(currentJson.background_heartbeat_at || currentJson.background_started_at || 0);
-      const stillRunning = currentJson.background_running === true && (Date.now() - heartbeatAt) < BACKGROUND_STALE_MS;
+      const stillRunning = !retry && currentJson.background_running === true && (Date.now() - heartbeatAt) < BACKGROUND_STALE_MS;
 
       if (!stillRunning) {
         const nextJson = {
@@ -1648,7 +1775,7 @@ export async function GET() {
   return J({
     ok: true,
     route: "report/generate",
-    mode: "aqua-multi-category-continuous-pool-background",
+    mode: "durable-queue-and-background-v2",
     parallel_workers: PARALLEL_WORKERS,
     supported_categories: ["life-report", "child-report", "couple-compatibility", "parent-child-compatibility", "new-year"],
     model: DEFAULT_MODEL,

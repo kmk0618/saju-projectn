@@ -139,6 +139,11 @@ async function ensurePdf(sb: any, order: any, report: any) {
     error_message:null,
   }).eq("id", report.id);
   if (updateError) throw new Error("PDF_STATUS_SAVE_FAILED:" + updateError.message);
+  await sb.from("report_jobs").update({
+    status:"completed",
+    last_error:null,
+    updated_at:new Date().toISOString(),
+  }).eq("order_id", order.id);
   return { path, size:pdf.length };
 }
 

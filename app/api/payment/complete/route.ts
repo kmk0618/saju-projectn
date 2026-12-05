@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { getAdminSupabase, getPortOneV1Payment, getPortOneV1PaymentForOrder, markOrderPaidFromPortOneV1 } from "@/lib/portone";
 import { sendMetaCapiPurchase } from "@/lib/meta-capi";
 import { sendTelegramPaymentAlert, sendTelegramErrorAlert } from "@/lib/telegram-notify";
@@ -87,6 +87,22 @@ export async function POST(req: Request) {
         source: "complete",
       }),
     ]);
+
+    if (updated.guest_access_token) {
+      const generateUrl = new URL("/api/report/generate", req.url).toString();
+      after(async () => {
+        try {
+          await fetch(generateUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: updated.guest_access_token, background: true }),
+            cache: "no-store",
+          });
+        } catch (err) {
+          console.error("PAYMENT_COMPLETE_KICK_REPORT_FAILED", err);
+        }
+      });
+    }
 
     return J({
       ok: true,
