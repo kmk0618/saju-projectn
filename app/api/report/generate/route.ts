@@ -33,11 +33,11 @@ const PARALLEL_WORKERS = 12;
 const ANTHROPIC_PARALLEL_WORKERS = 12;
 const USE_TWO_STAGE_PLAN = process.env.REPORT_TWO_STAGE_PLAN === "1";
 const OPENAI_TIMEOUT_MS = 75_000;
-const ANTHROPIC_TIMEOUT_MS = 125_000;
-const ANTHROPIC_PRO_TIMEOUT_MS = 145_000;
-// 1단계 직접 생성(50~85초/섹션) + 12워커 병렬로 1슬라이스당 20~24개 섹션을 처리해
-// 전체 50섹션 + PDF를 4~6분 내에 완료하고 300초 제한 이내에 안전 종료한다.
-const WORK_START_CUTOFF_MS = 155_000;
+const ANTHROPIC_TIMEOUT_MS = 155_000;
+const ANTHROPIC_PRO_TIMEOUT_MS = 160_000;
+// 1단계 직접 생성(50~85초/섹션, S41~43 초장문 최대 ~140초) + 12워커 병렬로 1슬라이스당 18~24개 처리.
+// 120초 cutoff + 최대 155초 = 275초 < 300초 제한 이내 안전 종료.
+const WORK_START_CUTOFF_MS = 120_000;
 const BACKGROUND_STALE_MS = 4 * 60 * 1000;
 const DEFAULT_MODEL = process.env.OPENAI_REPORT_MODEL || "gpt-5.6-luna";
 const CLAUDE_SONNET_MODEL = process.env.CLAUDE_SONNET_MODEL || "claude-sonnet-4-6";
