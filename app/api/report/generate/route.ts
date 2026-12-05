@@ -30,13 +30,13 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 const PARALLEL_WORKERS = 12;
-const ANTHROPIC_PARALLEL_WORKERS = 4;
+const ANTHROPIC_PARALLEL_WORKERS = 8;
 const OPENAI_TIMEOUT_MS = 75_000;
-const ANTHROPIC_TIMEOUT_MS = 180_000;
-const ANTHROPIC_PRO_TIMEOUT_MS = 180_000;
-// 새 작업을 시작하는 시간 한도. 한 SECTION이 생성+재작성까지 최악의 경우 약 150초 걸릴 수 있어
-// Vercel 300초 제한 안에 안전하게 끝나도록 110초까지만 새 작업을 투입한다.
-const WORK_START_CUTOFF_MS = 110_000;
+const ANTHROPIC_TIMEOUT_MS = 95_000;
+const ANTHROPIC_PRO_TIMEOUT_MS = 145_000;
+// 새 작업을 시작하는 시간 한도. 한 SECTION이 plan+generate까지 최악 약 140초 걸릴 수 있어
+// Vercel 300초 제한 안에 안전하게 끝나도록 135초까지만 새 작업을 투입한다.
+const WORK_START_CUTOFF_MS = 135_000;
 const BACKGROUND_STALE_MS = 4 * 60 * 1000;
 const DEFAULT_MODEL = process.env.OPENAI_REPORT_MODEL || "gpt-5.6-luna";
 const CLAUDE_SONNET_MODEL = process.env.CLAUDE_SONNET_MODEL || "claude-sonnet-4-6";
@@ -1380,7 +1380,7 @@ async function runGenerationSlice(token: string, requestUrl: string, opts?: { ch
       const MAX_REWRITES = resolveLlmProvider() === "anthropic"
         ? 2
         : (config.key === "child" || config.key === "couple" || config.key === "life") ? 4 : 1;
-      while ((!validation.ok || !customerValidation.ok || !depthValidation.ok) && rewriteCount < MAX_REWRITES && (Date.now() - startedAt < 210_000)) {
+      while ((!validation.ok || !customerValidation.ok || !depthValidation.ok) && rewriteCount < MAX_REWRITES && (Date.now() - startedAt < 175_000)) {
         const allIssues = [...validation.issues, ...customerValidation.issues, ...depthValidation.issues];
         if (config.key === "child") {
           // If the plan itself caused shallow output, rebuild it once before the final rewrite attempts.
@@ -1627,6 +1627,10 @@ async function runQueuedGeneration(job: ReportJob, token: string, requestUrl: st
       },
     }).eq("id", report.id);
     if (saveError) console.error("REPORT_QUEUE_STATUS_SAVE_FAILED", saveError.message);
+    if (decision.status === "queued" && !failure) {
+      const generateUrl = new URL("/api/report/generate", requestUrl).toString();
+      await kickWorker(generateUrl, token);
+    }
   }
 }
 
