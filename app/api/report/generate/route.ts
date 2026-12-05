@@ -248,22 +248,70 @@ function coerceBySchema(val: any, schema: any): any {
   return val;
 }
 
+function sanitizeJsonStringLiterals(src: string): string {
+  // 문자열 리터럴 내부의 raw 줄바꿈/탭 및 이스케이프 안 된 큰따옴표를 안전하게 복구한다.
+  let out = "";
+  let inStr = false;
+  let esc = false;
+  const len = src.length;
+  for (let i = 0; i < len; i++) {
+    const ch = src[i];
+    if (!inStr) {
+      out += ch;
+      if (ch === '"') inStr = true;
+      continue;
+    }
+    if (esc) {
+      out += ch;
+      esc = false;
+      continue;
+    }
+    if (ch === "\\") {
+      out += ch;
+      esc = true;
+      continue;
+    }
+    if (ch === "\n") { out += "\\n"; continue; }
+    if (ch === "\r") { out += "\\r"; continue; }
+    if (ch === "\t") { out += "\\t"; continue; }
+    if (ch === '"') {
+      // 이 큰따옴표가 진짜 문자열 종료인지(뒤에 공백 후 , } ] : 중 하나가 오는지) 확인
+      let j = i + 1;
+      while (j < len && (src[j] === " " || src[j] === "\t" || src[j] === "\r" || src[j] === "\n")) j++;
+      const next = j < len ? src[j] : "";
+      if (next === "," || next === "}" || next === "]" || next === ":" || next === "") {
+        inStr = false;
+        out += '"';
+      } else {
+        out += '\\"';
+      }
+      continue;
+    }
+    out += ch;
+  }
+  return out.replace(/,\s*([}\]])/g, "$1");
+}
+
 function extractJsonObjectFromText(raw: string): any {
   const cleaned = String(raw || "")
     .trim()
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    const start = cleaned.indexOf("{");
-    const end = cleaned.lastIndexOf("}");
-    if (start !== -1 && end > start) {
-      return JSON.parse(cleaned.slice(start, end + 1));
-    }
-    throw new Error("NO_JSON_OBJECT_FOUND");
+  const tryParse = (s: string) => {
+    try { return JSON.parse(s); } catch {}
+    try { return JSON.parse(sanitizeJsonStringLiterals(s)); } catch {}
+    return null;
+  };
+  const direct = tryParse(cleaned);
+  if (direct !== null) return direct;
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start !== -1 && end > start) {
+    const sliced = tryParse(cleaned.slice(start, end + 1));
+    if (sliced !== null) return sliced;
   }
+  throw new Error("NO_JSON_OBJECT_FOUND");
 }
 
 async function anthropicJson(args: { system: string; user: string; schema: any; schemaName: string; maxTokens?: number; tier?: LlmTier }) {
@@ -271,7 +319,7 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
   if (!apiKey) throw new Error("MISSING_ANTHROPIC_API_KEY");
   const model = args.tier === "pro" ? CLAUDE_SONNET_MODEL : CLAUDE_HAIKU_MODEL;
   const cleanSchema = stripAnthropicGrammarTraps(args.schema);
-  const schemaInstruction = `\n\n[출력 형식 필수]\n설명·머리말·코드블록(\`\`\`) 없이, 반드시 아래 JSON Schema에 정확히 맞는 순수 JSON 객체 하나만 { 로 시작해 } 로 끝나게 출력하세요.\n${JSON.stringify(cleanSchema)}`;
+  const schemaInstruction = `\n\n[출력 형식 필수]\n설명·머리말·코드블록(\`\`\`) 없이, 반드시 아래 JSON Schema에 정확히 맞는 순수 JSON 객체 하나만 { 로 시작해 } 로 끝나게 출력하세요. JSON 문자열 안의 큰따옴표(")는 반드시 \\"로 이스케이프하거나 작은따옴표(')를 사용하고, 문자열 안에 생 줄바꿈을 넣지 마세요.\n${JSON.stringify(cleanSchema)}`;
   const controller = new AbortController();
   const timeout = setTimeout(
     () => controller.abort(),
