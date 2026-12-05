@@ -1,4 +1,7 @@
-// 리포트 PDF 완성 시 고객 이메일 자동 발송 (Resend REST API 기본, EMAIL_WEBHOOK_URL 폴백 지원)
+import nodemailer from "nodemailer";
+
+// 리포트 PDF 완성 시 고객 이메일 자동 발송
+// 우선순위: 1) Resend REST API (RESEND_API_KEY) -> 2) SMTP (SMTP_USER + SMTP_PASS: Gmail/Naver/커스텀) -> 3) EMAIL_WEBHOOK_URL
 
 function escapeHtml(s: string) {
   return String(s || "")
@@ -12,8 +15,33 @@ function escapeHtml(s: string) {
 export function isEmailNotifyConfigured() {
   return Boolean(
     (process.env.RESEND_API_KEY || "").trim() ||
+    ((process.env.SMTP_USER || "").trim() && (process.env.SMTP_PASS || "").trim()) ||
     (process.env.EMAIL_WEBHOOK_URL || "").trim()
   );
+}
+
+export function getEmailProviderName() {
+  if ((process.env.RESEND_API_KEY || "").trim()) return "resend";
+  if ((process.env.SMTP_USER || "").trim() && (process.env.SMTP_PASS || "").trim()) return "smtp";
+  if ((process.env.EMAIL_WEBHOOK_URL || "").trim()) return "webhook";
+  return null;
+}
+
+function resolveSmtpConfig(user: string) {
+  const explicitHost = (process.env.SMTP_HOST || "").trim();
+  const explicitPort = Number(process.env.SMTP_PORT || 0);
+  if (explicitHost) {
+    const port = explicitPort || 465;
+    return { host: explicitHost, port, secure: port === 465 };
+  }
+  const lower = user.toLowerCase();
+  if (lower.endsWith("@naver.com")) {
+    return { host: "smtp.naver.com", port: 465, secure: true };
+  }
+  if (lower.endsWith("@daum.net") || lower.endsWith("@hanmail.net")) {
+    return { host: "smtp.daum.net", port: 465, secure: true };
+  }
+  return { host: "smtp.gmail.com", port: 465, secure: true };
 }
 
 export async function sendReportReadyEmail(params: {
@@ -78,6 +106,7 @@ export async function sendReportReadyEmail(params: {
     "언제든 위 링크로 다시 열람 및 PDF 저장이 가능합니다.",
   ].join("\n");
 
+  // 1) Resend REST API
   const resendKey = (process.env.RESEND_API_KEY || "").trim();
   const from = (process.env.EMAIL_FROM || "나의사주 <noreply@saju.projectn.xyz>").trim();
 
@@ -104,6 +133,34 @@ export async function sendReportReadyEmail(params: {
     }
   }
 
+  // 2) SMTP (Gmail / Naver / Custom SMTP)
+  const smtpUser = (process.env.SMTP_USER || "").trim();
+  const smtpPass = (process.env.SMTP_PASS || "").trim();
+  if (smtpUser && smtpPass) {
+    try {
+      const cfg = resolveSmtpConfig(smtpUser);
+      const transporter = nodemailer.createTransport({
+        host: cfg.host,
+        port: cfg.port,
+        secure: cfg.secure,
+        auth: { user: smtpUser, pass: smtpPass },
+      });
+      const smtpFrom = (process.env.EMAIL_FROM || `나의사주 <${smtpUser}>`).trim();
+      await transporter.sendMail({
+        from: smtpFrom,
+        to,
+        subject,
+        text,
+        html,
+      });
+      return { sent: true, provider: "smtp" };
+    } catch (e: any) {
+      console.error("SMTP_EMAIL_ERROR", e);
+      return { sent: false, provider: "smtp", error: e?.message || String(e) };
+    }
+  }
+
+  // 3) Webhook 폴백
   const webhookUrl = (process.env.EMAIL_WEBHOOK_URL || "").trim();
   if (webhookUrl) {
     try {

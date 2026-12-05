@@ -1,4 +1,4 @@
-import { isEmailNotifyConfigured } from "@/lib/email-notify";
+import { getEmailProviderName, isEmailNotifyConfigured } from "@/lib/email-notify";
 
 export async function GET() {
   const forced = String(process.env.REPORT_LLM_PROVIDER || "").trim().toLowerCase();
@@ -23,6 +23,7 @@ export async function GET() {
     meta_domain_verified_tag: Boolean((process.env.NEXT_PUBLIC_META_DOMAIN_VERIFICATION || "").trim()),
     telegram_alert_configured: Boolean((process.env.TELEGRAM_BOT_TOKEN || "").trim() && (process.env.TELEGRAM_CHAT_ID || "").trim()),
     email_notify_configured: isEmailNotifyConfigured(),
+    email_provider: getEmailProviderName(),
     timestamp: new Date().toISOString(),
   });
 }

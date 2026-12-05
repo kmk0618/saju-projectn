@@ -326,7 +326,8 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
     args.tier === "pro" ? ANTHROPIC_PRO_TIMEOUT_MS : ANTHROPIC_TIMEOUT_MS
   );
   let resp: Response | null = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const retryDelays = [2500, 5000, 9000, 14000];
+  for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
     try {
       resp = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
@@ -351,9 +352,9 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
       if (e?.name === "AbortError") throw new Error("ANTHROPIC_TIMEOUT");
       throw e;
     }
-    if ((resp.status === 429 || resp.status === 529) && attempt < 2) {
+    if ((resp.status === 429 || resp.status === 529) && attempt < retryDelays.length) {
       await resp.text().catch(() => "");
-      await new Promise((r) => setTimeout(r, (attempt + 1) * 3500));
+      await new Promise((r) => setTimeout(r, retryDelays[attempt]));
       continue;
     }
     break;
@@ -1007,12 +1008,16 @@ async function markReportJobCompleted(sb: any, orderId: string) {
   }
 }
 
-async function kickWorker(generateUrl: string, token: string) {
+async function kickWorker(generateUrl: string, token: string, shardSections?: number[]) {
   try {
+    const payload: any = { token, internal: true };
+    if (Array.isArray(shardSections) && shardSections.length) {
+      payload.shard_sections = shardSections;
+    }
     const resp = await fetch(generateUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-report-worker": "1" },
-      body: JSON.stringify({ token, internal: true }),
+      body: JSON.stringify(payload),
       cache: "no-store",
     });
     if (!resp.ok) {
@@ -1165,13 +1170,21 @@ async function updateProgressNow(sb: any, reportId: string, narrative: any, conf
   return { completed, done, progress };
 }
 
-async function runGenerationSlice(token: string, requestUrl: string, opts?: { chainNext?: boolean }) {
+async function runGenerationSlice(
+  token: string,
+  requestUrl: string,
+  opts?: { chainNext?: boolean; shardSections?: number[] }
+) {
   const sb = admin();
   const generateUrl = new URL("/api/report/generate", requestUrl).toString();
   const pdfUrl = new URL(`/api/report/pdf?token=${encodeURIComponent(token)}`, requestUrl).toString();
   const startedAt = Date.now();
   const failures: string[] = [];
-  const chainNext = opts?.chainNext !== false;
+  const shardSet = Array.isArray(opts?.shardSections) && opts.shardSections.length
+    ? new Set(opts.shardSections.map(Number))
+    : null;
+  const isShard = shardSet !== null;
+  const chainNext = !isShard && opts?.chainNext !== false;
   let acceptedCount = 0;
   let heldOrder: any = null;
   let lease: any = null;
@@ -1179,9 +1192,11 @@ async function runGenerationSlice(token: string, requestUrl: string, opts?: { ch
 
   try {
     const order = await loadOrderForToken(sb, token);
-    lease = await claimGeneration(sb, order);
-    if (!lease) return { busy: true };
-    heldOrder = order;
+    if (!isShard) {
+      lease = await claimGeneration(sb, order);
+      if (!lease) return { busy: true };
+      heldOrder = order;
+    }
 
     const rawInput = (order.payment_payload as any)?.guest_input || {};
     const input = normalizeInput(rawInput);
@@ -1191,7 +1206,7 @@ async function runGenerationSlice(token: string, requestUrl: string, opts?: { ch
     let currentJson: any = report.report_json || {};
 
     if (report.status === "completed" && currentJson.pdf_storage_path && currentJson.pdf_ready !== false) {
-      await markReportJobCompleted(sb, order.id);
+      if (!isShard) await markReportJobCompleted(sb, order.id);
       return { ready: true };
     }
 
@@ -1278,6 +1293,11 @@ async function runGenerationSlice(token: string, requestUrl: string, opts?: { ch
         background_heartbeat_at: Date.now(),
       };
       await sb.from("reports").update({ report_json: currentJson, generation_model: DEFAULT_MODEL, prompt_version: config.version }).eq("id", report.id);
+      // 서사 생성에 45초 이상 썼으면 3샤드 팬아웃이 300초 풀 예산으로 출발하도록 즉시 새 슬라이스로 넘긴다.
+      if (!isShard && (Date.now() - startedAt > 45_000)) {
+        continueWork = true;
+        return { ready: false };
+      }
     }
 
     const { data: existingRows, error: existingError } = await sb
@@ -1290,9 +1310,10 @@ async function runGenerationSlice(token: string, requestUrl: string, opts?: { ch
     if (existingError) throw new Error("SECTION_LIST_FAILED:" + existingError.message);
 
     const existingNos = new Set((existingRows || []).map((x: any) => Number(x.section_no)));
-    const missing = config.outline.filter((x) => !existingNos.has(x.section_no));
+    const allMissing = config.outline.filter((x) => !existingNos.has(x.section_no));
 
-    if (!missing.length) {
+    if (!allMissing.length) {
+      if (isShard) return { ready: false };
       const finalRepair = await repairCoupleFinalAuditIfNeeded(sb, report, config, narrative, currentJson);
       if (finalRepair.repaired) {
         continueWork = true;
@@ -1316,6 +1337,25 @@ async function runGenerationSlice(token: string, requestUrl: string, opts?: { ch
       }).eq("id", report.id);
       await markReportJobCompleted(sb, order.id);
       return { ready: true };
+    }
+
+    // 3샤드 동시 팬아웃: 대량 잔여(18개 이상) 시 3개 서버가 상호 배타적 구간을 동시에 병렬 생성
+    let missing = allMissing;
+    let fanoutActive = false;
+    if (isShard && shardSet) {
+      missing = allMissing.filter((x) => shardSet.has(x.section_no));
+      if (!missing.length) return { ready: false };
+    } else if (allMissing.length >= 18 && resolveLlmProvider() === "anthropic") {
+      fanoutActive = true;
+      const chunkSize = Math.ceil(allMissing.length / 3);
+      const shard0 = allMissing.slice(0, chunkSize);
+      const shard1Nos = allMissing.slice(chunkSize, chunkSize * 2).map((x) => x.section_no);
+      const shard2Nos = allMissing.slice(chunkSize * 2).map((x) => x.section_no);
+      missing = shard0;
+      await Promise.all([
+        shard1Nos.length ? kickWorker(generateUrl, token, shard1Nos) : Promise.resolve(),
+        shard2Nos.length ? kickWorker(generateUrl, token, shard2Nos) : Promise.resolve(),
+      ]);
     }
 
     const previousCandidates = (existingRows || []).map(qualityCandidateFromRow);
@@ -1564,9 +1604,27 @@ async function runGenerationSlice(token: string, requestUrl: string, opts?: { ch
       }
     };
 
-    const effectiveWorkers = resolveLlmProvider() === "anthropic" ? ANTHROPIC_PARALLEL_WORKERS : PARALLEL_WORKERS;
+    const effectiveWorkers = (isShard || fanoutActive)
+      ? 8
+      : (resolveLlmProvider() === "anthropic" ? ANTHROPIC_PARALLEL_WORKERS : PARALLEL_WORKERS);
     await Promise.all(Array.from({ length: Math.min(effectiveWorkers, missing.length) }, (_, i) => worker(i + 1)));
     await progressSerial;
+
+    if (isShard) {
+      // 샤드 워커는 자기 섹션 저장과 진행률 반영만 하고 조용히 종료한다(제어/PDF는 메인 슬라이스 단독 책임).
+      await updateProgressNow(sb, report.id, narrative, config, {});
+      return { ready: false };
+    }
+
+    // 팬아웃 실행 시 메인 샤드가 먼저 끝났다면 형제 샤드(1,2) 마무리를 최대 45초간 대기해 불필요한 추가 슬라이스를 줄인다.
+    if (fanoutActive) {
+      const waitUntil = Math.min(startedAt + 245_000, Date.now() + 45_000);
+      while (Date.now() < waitUntil) {
+        const cntNow = await sectionCount(sb, report.id, config.outline.length);
+        if (cntNow >= config.outline.length) break;
+        await new Promise((r) => setTimeout(r, 5000));
+      }
+    }
 
     const state = await updateProgressNow(sb, report.id, narrative, config, {
       last_slice_saved: acceptedCount,
@@ -1625,7 +1683,8 @@ async function runGenerationSlice(token: string, requestUrl: string, opts?: { ch
     }
     return { ready: false };
   } catch (e: any) {
-    console.error("REPORT_BACKGROUND_SLICE_ERROR", e);
+    console.error(isShard ? "REPORT_SHARD_SLICE_ERROR" : "REPORT_BACKGROUND_SLICE_ERROR", e);
+    if (isShard) return { ready: false, error: e?.message || String(e) };
     await sendTelegramErrorAlert({
       area: "리포트 백그라운드 워커 (/api/report/generate)",
       errorMessage: e?.message || String(e),
@@ -1737,12 +1796,18 @@ export async function POST(req: Request) {
 
     if (internal) {
       if (req.headers.get("x-report-worker") !== "1") return J({ ok: false, error: "WORKER_ONLY" }, 403);
-      // 중요: 내부 체인 호출은 오래 일하지 않고 즉시 202를 반환한다.
+      const shardSections = Array.isArray(body?.shard_sections)
+        ? body.shard_sections.map(Number).filter((n: number) => Number.isInteger(n) && n >= 1)
+        : undefined;
+      // 중요: 내부 체인/샤드 호출은 오래 일하지 않고 즉시 202를 반환한다.
       // 실제 병렬 작업은 이 invocation의 after()에서 실행되므로 부모 self-fetch가 자식 완료를 기다리지 않는다.
       after(async () => {
-        await runGenerationSlice(token, req.url, { chainNext: true });
+        await runGenerationSlice(token, req.url, {
+          chainNext: !(shardSections && shardSections.length > 0),
+          shardSections,
+        });
       });
-      return J({ ok: true, status: "worker_accepted" }, 202);
+      return J({ ok: true, status: shardSections?.length ? "shard_accepted" : "worker_accepted" }, 202);
     }
 
     const order = await loadOrderForToken(sb, token);
@@ -1847,7 +1912,7 @@ export async function GET() {
   return J({
     ok: true,
     route: "report/generate",
-    mode: "durable-queue-and-background-v2",
+    mode: "durable-queue-3shard-fanout-v3",
     parallel_workers: PARALLEL_WORKERS,
     supported_categories: ["life-report", "child-report", "couple-compatibility", "parent-child-compatibility", "new-year"],
     model: DEFAULT_MODEL,
