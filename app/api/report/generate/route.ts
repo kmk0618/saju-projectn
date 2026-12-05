@@ -30,13 +30,13 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 const PARALLEL_WORKERS = 12;
-const ANTHROPIC_PARALLEL_WORKERS = 8;
+const ANTHROPIC_PARALLEL_WORKERS = 6;
 const OPENAI_TIMEOUT_MS = 75_000;
-const ANTHROPIC_TIMEOUT_MS = 95_000;
+const ANTHROPIC_TIMEOUT_MS = 125_000;
 const ANTHROPIC_PRO_TIMEOUT_MS = 145_000;
-// 새 작업을 시작하는 시간 한도. 한 SECTION이 plan+generate까지 최악 약 140초 걸릴 수 있어
-// Vercel 300초 제한 안에 안전하게 끝나도록 135초까지만 새 작업을 투입한다.
-const WORK_START_CUTOFF_MS = 135_000;
+// 새 작업을 시작하는 시간 한도. 6워커가 1차(plan 25s + generate 90~120s)를 타임아웃 없이
+// 완료하고, 여유 있는 워커만 100초 전에 2차를 잡아 250초 이내 안전 종료하도록 맞춘다.
+const WORK_START_CUTOFF_MS = 100_000;
 const BACKGROUND_STALE_MS = 4 * 60 * 1000;
 const DEFAULT_MODEL = process.env.OPENAI_REPORT_MODEL || "gpt-5.6-luna";
 const CLAUDE_SONNET_MODEL = process.env.CLAUDE_SONNET_MODEL || "claude-sonnet-4-6";
