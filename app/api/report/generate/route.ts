@@ -30,13 +30,14 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 const PARALLEL_WORKERS = 12;
-const ANTHROPIC_PARALLEL_WORKERS = 6;
+const ANTHROPIC_PARALLEL_WORKERS = 12;
+const USE_TWO_STAGE_PLAN = process.env.REPORT_TWO_STAGE_PLAN === "1";
 const OPENAI_TIMEOUT_MS = 75_000;
 const ANTHROPIC_TIMEOUT_MS = 125_000;
 const ANTHROPIC_PRO_TIMEOUT_MS = 145_000;
-// 새 작업을 시작하는 시간 한도. 6워커가 1차(plan 25s + generate 90~120s)를 타임아웃 없이
-// 완료하고, 여유 있는 워커만 100초 전에 2차를 잡아 250초 이내 안전 종료하도록 맞춘다.
-const WORK_START_CUTOFF_MS = 100_000;
+// 1단계 직접 생성(50~85초/섹션) + 12워커 병렬로 1슬라이스당 20~24개 섹션을 처리해
+// 전체 50섹션 + PDF를 4~6분 내에 완료하고 300초 제한 이내에 안전 종료한다.
+const WORK_START_CUTOFF_MS = 155_000;
 const BACKGROUND_STALE_MS = 4 * 60 * 1000;
 const DEFAULT_MODEL = process.env.OPENAI_REPORT_MODEL || "gpt-5.6-luna";
 const CLAUDE_SONNET_MODEL = process.env.CLAUDE_SONNET_MODEL || "claude-sonnet-4-6";
@@ -276,35 +277,44 @@ async function anthropicJson(args: { system: string; user: string; schema: any; 
     () => controller.abort(),
     args.tier === "pro" ? ANTHROPIC_PRO_TIMEOUT_MS : ANTHROPIC_TIMEOUT_MS
   );
-  let resp: Response;
-  try {
-    resp = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        stream: true,
-        max_tokens: Math.min(Math.max(args.maxTokens || 10000, 4000), 24000),
-        system: [
-          { type: "text", text: args.system + schemaInstruction, cache_control: { type: "ephemeral" } },
-        ],
-        messages: [{ role: "user", content: args.user }],
-      }),
-      signal: controller.signal,
-    });
-  } catch (e: any) {
-    if (e?.name === "AbortError") throw new Error("ANTHROPIC_TIMEOUT");
-    throw e;
+  let resp: Response | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      resp = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          stream: true,
+          max_tokens: Math.min(Math.max(args.maxTokens || 10000, 4000), 24000),
+          system: [
+            { type: "text", text: args.system + schemaInstruction, cache_control: { type: "ephemeral" } },
+          ],
+          messages: [{ role: "user", content: args.user }],
+        }),
+        signal: controller.signal,
+      });
+    } catch (e: any) {
+      clearTimeout(timeout);
+      if (e?.name === "AbortError") throw new Error("ANTHROPIC_TIMEOUT");
+      throw e;
+    }
+    if ((resp.status === 429 || resp.status === 529) && attempt < 2) {
+      await resp.text().catch(() => "");
+      await new Promise((r) => setTimeout(r, (attempt + 1) * 3500));
+      continue;
+    }
+    break;
   }
 
-  if (!resp.ok) {
+  if (!resp || !resp.ok) {
     clearTimeout(timeout);
-    const errRaw = await resp.text().catch(() => "");
-    throw new Error(`ANTHROPIC_${resp.status}:${errRaw.slice(0, 1200)}`);
+    const errRaw = resp ? await resp.text().catch(() => "") : "NO_RESPONSE";
+    throw new Error(`ANTHROPIC_${resp?.status || 500}:${errRaw.slice(0, 1200)}`);
   }
 
   let textBuf = "";
@@ -500,6 +510,7 @@ async function planChildSection(args: {
 async function generateChildSection(args: {
   spec: ReportSectionSpec;
   plan: any;
+  meaningContext?: any;
   calcSubset: any;
   narrative: any;
   question: string;
@@ -555,6 +566,7 @@ async function planCoupleSection(args: {
 async function generateCoupleSection(args: {
   spec: ReportSectionSpec;
   plan: any;
+  meaning?: any;
   calcSubset: any;
   narrative: any;
   question: string;
@@ -1299,50 +1311,56 @@ async function runGenerationSlice(token: string, requestUrl: string, opts?: { ch
       let childPlan: any = null;
       let couplePlan: any = null;
       if (config.key === "child") {
-        childPlan = await planChildSection({
-          spec,
-          calcSubset: subset,
-          meaningContext: childMeaningContext,
-          narrative,
-          question: input.question,
-          recentPlans: recentChildPlans,
-        });
-        recentChildPlans.push({
-          section_no: spec.section_no,
-          main_thesis: childPlan?.main_thesis || "",
-          daily_scenes: (childPlan?.evidence_blocks || []).map((x:any) => x?.daily_scene).filter(Boolean),
-          parent_actions: (childPlan?.evidence_blocks || []).map((x:any) => x?.parent_action).filter(Boolean),
-        });
-        if (recentChildPlans.length > 10) recentChildPlans.shift();
+        if (USE_TWO_STAGE_PLAN) {
+          childPlan = await planChildSection({
+            spec,
+            calcSubset: subset,
+            meaningContext: childMeaningContext,
+            narrative,
+            question: input.question,
+            recentPlans: recentChildPlans,
+          });
+          recentChildPlans.push({
+            section_no: spec.section_no,
+            main_thesis: childPlan?.main_thesis || "",
+            daily_scenes: (childPlan?.evidence_blocks || []).map((x:any) => x?.daily_scene).filter(Boolean),
+            parent_actions: (childPlan?.evidence_blocks || []).map((x:any) => x?.parent_action).filter(Boolean),
+          });
+          if (recentChildPlans.length > 10) recentChildPlans.shift();
+        }
         candidate = await generateChildSection({
           spec,
           plan: childPlan,
+          meaningContext: childPlan ? undefined : childMeaningContext,
           calcSubset: subset,
           narrative,
           question: input.question,
           recent: recentSummary,
         });
       } else if (config.key === "couple") {
-        couplePlan = await planCoupleSection({
-          spec,
-          calcSubset: subset,
-          narrative,
-          meaning: coupleMeaningContext,
-          question: input.question,
-          recentPlans: recentCouplePlans,
-        });
-        recentCouplePlans.push({
-          section_no: spec.section_no,
-          main_thesis: couplePlan?.main_thesis || "",
-          daily_scenes: (couplePlan?.interaction_blocks || []).map((x:any) => x?.daily_scene).filter(Boolean),
-          repair_actions: (couplePlan?.interaction_blocks || []).map((x:any) => x?.repair_action).filter(Boolean),
-          new_information: couplePlan?.new_information || [],
-          scene_domains_used: couplePlan?.scene_domains_used || [],
-        });
-        if (recentCouplePlans.length > 20) recentCouplePlans.shift();
+        if (USE_TWO_STAGE_PLAN) {
+          couplePlan = await planCoupleSection({
+            spec,
+            calcSubset: subset,
+            narrative,
+            meaning: coupleMeaningContext,
+            question: input.question,
+            recentPlans: recentCouplePlans,
+          });
+          recentCouplePlans.push({
+            section_no: spec.section_no,
+            main_thesis: couplePlan?.main_thesis || "",
+            daily_scenes: (couplePlan?.interaction_blocks || []).map((x:any) => x?.daily_scene).filter(Boolean),
+            repair_actions: (couplePlan?.interaction_blocks || []).map((x:any) => x?.repair_action).filter(Boolean),
+            new_information: couplePlan?.new_information || [],
+            scene_domains_used: couplePlan?.scene_domains_used || [],
+          });
+          if (recentCouplePlans.length > 20) recentCouplePlans.shift();
+        }
         candidate = await generateCoupleSection({
           spec,
           plan: couplePlan,
+          meaning: couplePlan ? undefined : coupleMeaningContext,
           calcSubset: subset,
           narrative,
           question: input.question,
@@ -1397,6 +1415,7 @@ async function runGenerationSlice(token: string, requestUrl: string, opts?: { ch
           candidate = await generateChildSection({
             spec,
             plan: childPlan,
+            meaningContext: childPlan ? undefined : childMeaningContext,
             calcSubset: subset,
             narrative,
             question: input.question,
@@ -1418,6 +1437,7 @@ async function runGenerationSlice(token: string, requestUrl: string, opts?: { ch
           candidate = await generateCoupleSection({
             spec,
             plan: couplePlan,
+            meaning: couplePlan ? undefined : coupleMeaningContext,
             calcSubset: subset,
             narrative,
             question: input.question,

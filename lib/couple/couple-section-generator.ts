@@ -16,18 +16,20 @@ export function coupleSectionSchema(sectionNo:number) {
   } };
 }
 
-export function buildCoupleSectionGenerationPrompt(args:{spec:ReportSectionSpec;plan:any;calcSubset:any;narrative:any;question:string;recent:any[];previousCandidate?:any;issues?:string[]}){
+export function buildCoupleSectionGenerationPrompt(args:{spec:ReportSectionSpec;plan:any;meaning?:any;calcSubset:any;narrative:any;question:string;recent:any[];previousCandidate?:any;issues?:string[]}){
 const isAdult19 = /19금|속궁합|스킨십|밤의\s*케미/.test(String(args.question || ""));
+const compactRecent = (args.recent || []).slice(-8).map((r:any) => ({
+  no: r?.section_no,
+  open: String(r?.opening_sentence || "").slice(0, 70),
+  act: String(r?.action_point || "").slice(0, 50),
+}));
 let prompt=`
 당신은 ${isAdult19 ? "19+ 성인 전용 은밀한 속궁합·치명적 애정 본능 심층 리포트" : "유료 커플·부부 궁합 심층 리포트"}의 전문 해설가이자 편집자입니다.
-아래 설계도를 바탕으로 두 사람이 실제로 읽는 완성 본문을 작성하세요.
+${args.plan ? "아래 설계도를 바탕으로" : "아래 실제 계산 근거·관계 서사·소유권 계약을 바탕으로"} 두 사람이 실제로 읽는 완성 본문을 작성하세요.
 
 [SECTION]
 ${JSON.stringify({section_no:args.spec.section_no,title:args.spec.section_title,purpose:args.spec.purpose,depth:args.spec.depth,layout_type:args.spec.layout_type,target_chars:args.spec.target_chars})}
-
-[해석 설계도]
-${JSON.stringify(args.plan)}
-
+${args.plan ? `\n[해석 설계도]\n${JSON.stringify(args.plan)}\n` : ""}${args.meaning ? `\n[관계 의미 컨텍스트]\n${JSON.stringify(args.meaning)}\n` : ""}
 [허용 계산 근거]
 ${JSON.stringify(args.calcSubset)}
 
@@ -41,9 +43,10 @@ ${args.question || "우리는 왜 끌리고 왜 부딪히며, 어떻게 하면 �
 ${JSON.stringify(coupleOwnershipPrompt(args.spec.section_no))}
 
 [최근 SECTION — 반복 회피]
-${JSON.stringify(args.recent.slice(-16))}
+${JSON.stringify(compactRecent)}
 
 [완성 규칙]
+- [출력 효율 필수]: 본문(content_html)은 깊이 있고 풍성하게 쓰되, 메타 요약 배열(key_basis, life_scenes, a_perspective, b_perspective, repair_actions, scripts, checklist)은 content_html의 핵심을 **각 항목 1문장 이내로 간결하게** 요약 추출해 전체 JSON 응답 속도를 높인다.
 ${args.spec.section_no===42 ? '- 필수: A에게 해줄 말 8개와 B에게 해줄 말 8개, 총 16개의 서로 다른 실제 대화문을 content_html에 쓰고 scripts 배열에도 모두 하나씩 담는다. 몇 개만 대표로 추출하거나 요약하지 않는다.' : ''}
 ${args.spec.section_no===43 ? '- 필수: 하면 안 되는 말 → 상대가 받는 메시지 → 바꾼 표현을 최소 10행의 실제 HTML 표로 작성한다. table_rows에도 같은 10행 이상을 빠짐없이 넣는다. label에는 원래 말, value에는 상대가 받는 메시지와 바꾼 표현을 함께 쓴다. 빈 배열이나 대표 행만 반환하지 않는다.' : ''}
 ${args.spec.section_no===41 ? '- 필수: 서로 다른 상황의 대화문 최소 8개를 content_html과 scripts 배열 양쪽에 모두 담는다.' : ''}

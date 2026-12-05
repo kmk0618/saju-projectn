@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { sendTelegramErrorAlert } from "@/lib/telegram-notify";
+import { sendReportReadyEmail } from "@/lib/email-notify";
 import { createClient } from "@supabase/supabase-js";
 import { buildReportHtml, htmlToPdfBuffer, PDF_RENDERER_VERSION } from "@/lib/report-pdf";
 import { auditCustomerFacingChildReport } from "@/lib/report-quality";
@@ -21,7 +22,7 @@ function admin() {
 async function loadOrderReport(sb: any, token: string) {
   const { data: order, error: orderError } = await sb
     .from("orders")
-    .select("id,status,guest_access_token,product_id,payment_payload,created_at")
+    .select("id,status,guest_access_token,guest_email,product_id,payment_payload,created_at")
     .eq("guest_access_token", token)
     .maybeSingle();
   if (orderError || !order) throw new Error("ORDER_NOT_FOUND");
@@ -38,7 +39,7 @@ async function loadOrderReport(sb: any, token: string) {
   return { order, report };
 }
 
-async function ensurePdf(sb: any, order: any, report: any) {
+async function ensurePdf(sb: any, order: any, report: any, origin?: string) {
   const rj: any = report.report_json || {};
   const totalSections = Number(rj.total_sections || 0);
   if (!totalSections) throw new Error("PDF_REPORT_SPEC_MISSING");
@@ -144,6 +145,30 @@ async function ensurePdf(sb: any, order: any, report: any) {
     last_error:null,
     updated_at:new Date().toISOString(),
   }).eq("order_id", order.id);
+
+  // 리포트 완성 이메일 자동 발송 (최초 1회, 중복 발송 방지)
+  if (!rj.completion_email_sent_at) {
+    const p: any = order.payment_payload || {};
+    const customerEmail = String(order.guest_email || p.member_email || p.portone_v1?.buyer_email || "").trim();
+    if (customerEmail && order.guest_access_token) {
+      const mailResult = await sendReportReadyEmail({
+        to: customerEmail,
+        productName: String(p.product_name || report.title || "나의사주 리포트"),
+        reportTitle: String(report.title || p.product_name || "나의사주 리포트"),
+        token: String(order.guest_access_token),
+        origin,
+      }).catch((err) => ({ sent: false, error: err?.message || String(err) }));
+      if (mailResult?.sent) {
+        await sb.from("reports").update({
+          report_json: {
+            ...nextJson,
+            completion_email_sent_at: new Date().toISOString(),
+            completion_email_to: customerEmail,
+          },
+        }).eq("id", report.id);
+      }
+    }
+  }
   return { path, size:pdf.length };
 }
 
@@ -156,7 +181,7 @@ export async function GET(req: Request) {
 
     const sb = admin();
     const { order, report } = await loadOrderReport(sb, token);
-    const pdfInfo = await ensurePdf(sb, order, report);
+    const pdfInfo = await ensurePdf(sb, order, report, url.origin);
     const { data: blob, error: fileError } = await sb.storage.from("report-pdfs").download(pdfInfo.path);
     if (fileError || !blob) throw new Error("PDF_STORAGE_READ_FAILED");
     const bytes = Buffer.from(await blob.arrayBuffer());

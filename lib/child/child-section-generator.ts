@@ -57,14 +57,20 @@ function sectionSpecials(sectionNo: number) {
 export function buildChildSectionGenerationPrompt(args: {
   spec: ReportSectionSpec;
   plan: any;
+  meaningContext?: any;
   calcSubset: any;
   narrative: any;
   question: string;
   recent: any[];
 }) {
+  const compactRecent = (args.recent || []).slice(-8).map((r: any) => ({
+    no: r?.section_no,
+    open: String(r?.opening_sentence || "").slice(0, 70),
+    act: String(r?.action_point || "").slice(0, 50),
+  }));
   return `
 당신은 유료 자녀사주 심층 리포트의 전문 해설가이자 편집자입니다.
-아래 SECTION 설계도를 바탕으로 부모가 실제로 읽는 완성 본문을 작성하세요.
+${args.plan ? "아래 SECTION 설계도를 바탕으로" : "아래 실제 계산 근거와 아이 전체 서사를 바탕으로"} 부모가 실제로 읽는 완성 본문을 작성하세요.
 
 [SECTION]
 ${JSON.stringify({
@@ -75,10 +81,7 @@ ${JSON.stringify({
   layout_type: args.spec.layout_type,
   target_chars: args.spec.target_chars,
 })}
-
-[SECTION 해석 설계도]
-${JSON.stringify(args.plan)}
-
+${args.plan ? `\n[SECTION 해석 설계도]\n${JSON.stringify(args.plan)}\n` : ""}${args.meaningContext ? `\n[아이 발달 의미 컨텍스트]\n${JSON.stringify(args.meaningContext)}\n` : ""}
 [허용 계산 근거 — 사실 검증용]
 ${JSON.stringify(args.calcSubset)}
 
@@ -89,9 +92,10 @@ ${JSON.stringify(args.narrative)}
 ${args.question || "우리 아이를 어떻게 이해하고 키워야 할까요?"}
 
 [최근 SECTION — 반복 회피]
-${JSON.stringify(args.recent.slice(-10))}
+${JSON.stringify(compactRecent)}
 
 [완성 본문 규칙]
+- [출력 효율 필수]: 본문(content_html)은 풍성하고 따뜻하게 쓰되, 메타 요약 배열(key_basis, life_scenes, parent_misreads, parent_actions, scripts, checklist)은 content_html 핵심을 각 항목 1문장 이내로 간결하게 추출한다.
 - 고객은 계산 과정이나 작성 규칙을 알 필요가 없다. 결과 해석만 보여준다.
 - subtitle은 제목 바로 아래 들어갈 공감 부제다. 렌더러가 별도 출력하므로 content_html에서 같은 문장을 반복하지 않는다.
 - 첫 단락은 결론부터 시작하고, 이후 실제 생활 장면과 이유를 풀어낸다.
