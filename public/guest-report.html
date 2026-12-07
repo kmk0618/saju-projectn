@@ -107,6 +107,7 @@ function renderProgress(pct,completed,total,phase){
       </div>
       <div class="track"><div class="fill" style="width:${pct}%"></div></div>
       <div class="meta">실제 생성 진행률 · ${completed} / ${total}개 섹션 완료</div>
+      <div class="meta" style="margin-top:6px;font-weight:700">${total}개 섹션을 한 편씩 직접 작성하고 있어 보통 15~20분 걸립니다. 완성되면 이메일로 바로 보내드려요.</div>
 
       <div class="steps">
         ${steps.map((x,i)=>`
