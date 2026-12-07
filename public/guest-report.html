@@ -107,7 +107,7 @@ function renderProgress(pct,completed,total,phase){
       </div>
       <div class="track"><div class="fill" style="width:${pct}%"></div></div>
       <div class="meta">실제 생성 진행률 · ${completed} / ${total}개 섹션 완료</div>
-      <div class="meta" style="margin-top:6px;font-weight:700">저희는 한분 한분 소중하게 결과를 확인하며 만들고 있습니다. 이에 리포트 생성시간이 보통 15분~20분 걸립니다.</div>
+      <div class="meta" style="margin-top:6px;font-weight:700">저희는 한분 한분 소중하게 결과를 확인하며 ${total}개 섹션을 하나하나 정성껏 작성하고 있습니다. 이에 리포트 생성시간이 보통 15분~20분 걸립니다. 완성 즉시 이메일로도 보내드릴게요.</div>
 
       <div class="steps">
         ${steps.map((x,i)=>`
