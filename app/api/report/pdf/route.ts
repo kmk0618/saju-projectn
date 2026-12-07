@@ -107,6 +107,8 @@ async function ensurePdf(sb: any, order: any, report: any, origin?: string) {
     input,
     narrative:rj.narrative || null,
     reportCategory: String(rj.report_category || "life"),
+    storefrontSlug: order.payment_payload?.storefront_slug || null,
+    assetOrigin: origin,
   });
   if (String(rj.report_category || "life") === "life") {
     const renderedAudit = auditLifeRenderedHtml(html);

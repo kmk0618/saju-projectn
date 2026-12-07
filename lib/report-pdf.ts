@@ -1,5 +1,6 @@
 import chromium from "@sparticuz/chromium";
 import puppeteer from "puppeteer-core";
+import { buildCoverHtml } from "@/lib/report-cover";
 
 export const PDF_RENDERER_VERSION = "aqua50-editorial-v8-couple-md-locked";
 
@@ -144,6 +145,8 @@ export function buildReportHtml(args: {
   input?: any;
   narrative?: any;
   reportCategory?: string;
+  storefrontSlug?: string | null;
+  assetOrigin?: string;
 }) {
   const { title, subtitle, question, generatedAt, sections, input, narrative, reportCategory = "life" } = args;
   const chapters = reportChapters(sections, reportCategory);
@@ -162,6 +165,22 @@ export function buildReportHtml(args: {
     isCouple &&
     (input?.report_theme === "adult-19" ||
       /19금|속궁합|스킨십/.test(String(title || "") + " " + String(question || "")));
+
+  // 1쪽 표지: 미리보기 상단 카드와 같은 디자인 (만들 수 없으면 기존 표지)
+  let coverHtml: string | null = null;
+  try {
+    coverHtml = buildCoverHtml({
+      title,
+      generatedAt,
+      input,
+      reportCategory,
+      isAdult19,
+      storefrontSlug: args.storefrontSlug,
+      origin: args.assetOrigin,
+    });
+  } catch {
+    coverHtml = null;
+  }
 
   const effectiveTitle = isAdult19 ? "19금 사주 · 은밀한 속궁합 & 치명적 애정 본능" : title;
   const effectiveSubtitle = isAdult19
@@ -226,13 +245,13 @@ body{font-family:"Noto Serif CJK KR","Noto Serif KR","Batang",serif;color:#17171
 </style>
 </head>
 <body class="${isAdult19 ? "report-couple report-adult" : isCouple ? "report-couple" : isChild ? "report-child" : "report-life"}">
-<section class="cover">
+${coverHtml ?? `<section class="cover">
   <div class="brand">${isAdult19 ? "나의사주 · 19+ ADULT CHEMISTRY REPORT" : "나의사주 · PERSONAL REPORT"}</div>
   <h1>${esc(effectiveTitle)}</h1>
   <div class="sub">${esc(effectiveSubtitle)}</div>
   <div class="coverInfo"><b>REPORT FOR</b><br>${isCouple ? `${birthLine ? `A · ${esc(birthLine)}` : "A · 첫 번째 사람"}${partnerBirthLine ? `<br>B · ${esc(partnerBirthLine)}` : "<br>B · 두 번째 사람"}` : (birthLine ? esc(birthLine) : "개인 맞춤 분석")}${question ? `<br><br><b>CURRENT QUESTION</b><br>${esc(question)}` : ""}</div>
   <div class="coverMeta">${generatedAt ? `생성일 ${esc(generatedAt)} · ` : ""}나의사주 PERSONAL REPORT</div>
-</section>
+</section>`}
 <section class="prologue"><div class="eyebrow">PROLOGUE</div><div class="pageTitle">프롤로그</div><h1>${esc(prologueTitle)}</h1><p>${esc(prologueBody)}</p><p>${esc(isChild ? "아이를 한 문장으로 규정하지 않고, 실제 생활에서 부모가 관찰하고 바꿀 수 있는 말·환경·루틴으로 이어서 봅니다." : isAdult19 ? "두 사람 사이의 본능적 끌림과 스킨십 온도 차를 숨기지 않고, 오래 뜨겁게 유지하는 은밀한 대화와 감정 리듬까지 이어서 살펴봅니다." : isCouple ? "관계의 차이를 결함으로 고치는 대신, 서로 다른 방식이 한 팀의 역할이 되도록 실제 대화와 생활 규칙까지 이어서 봅니다." : "좋은 시기를 기다리는 데서 끝나지 않고, 그 흐름이 실제 선택과 결과로 남도록 무엇을 준비해야 하는지까지 이어서 봅니다.")}</p></section>
 <section class="questionPage"><div class="eyebrow">${isChild ? "PARENT QUESTION" : isAdult19 ? "19+ CHEMISTRY QUESTION" : isCouple ? "COUPLE QUESTION" : "CURRENT LIFE QUESTION"}</div><h1>${isChild ? "부모의 질문" : isAdult19 ? "두 사람의 은밀한 질문" : isCouple ? "두 사람의 질문" : "현재 고민 요약"}</h1><div class="questionCard">${esc(question || (isChild ? "우리 아이를 어떻게 이해하고 키워야 할까요?" : isCouple ? "우리는 왜 끌리고 왜 부딪히며, 어떻게 하면 오래 잘 지낼 수 있을까요?" : "지금의 인생 흐름과 앞으로의 방향이 궁금합니다."))}</div><p>${esc(narrative?.current_question_thesis || (isChild ? "이 질문은 마지막 챕터에서 아이의 기질·회복·표현·학습 구조를 부모의 실제 행동과 연결해 직접 답합니다." : isCouple ? "이 질문은 마지막 챕터에서 두 사람의 반복 갈등, 사랑의 번역 방식, 현재 흐름과 실제 관계 규칙을 연결해 직접 답합니다." : "이 질문은 마지막 챕터에서 현재 대운과 세운, 실제 실행 기준을 연결해 다시 직접 답합니다."))}</p></section>
 <section class="toc"><div class="eyebrow">CONTENTS</div><h1>목차</h1><div class="tocDesc">${chapters.length}개 CHAPTER · ${sections.length}개 SECTION으로 ${isChild ? "아이의 사주 구조부터 실제 양육 전략까지 이어집니다." : isAdult19 ? "두 사람의 은밀한 끌림 구조, 속궁합과 스킨십 리듬, 다시 설레게 만드는 대화 전략까지 이어집니다." : isCouple ? "두 사람의 구조, 반복되는 관계 패턴, 실제 대화와 장기 관계 전략까지 이어집니다." : "원국의 구조부터 현재 질문의 답까지 순서대로 이어집니다."}</div>${buildToc(sections, chapters)}</section>

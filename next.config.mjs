@@ -21,6 +21,9 @@ const nextConfig = {
   outputFileTracingIncludes: {
     "/api/report/pdf": [
       "./node_modules/@sparticuz/chromium/bin/**",
+      // PDF 표지에 data URI 로 넣는 상품 이미지·천간/지지 아이콘
+      "./public/ui/custom/**",
+      "./public/ui/saju/icon-2/**",
     ],
   },
 };
