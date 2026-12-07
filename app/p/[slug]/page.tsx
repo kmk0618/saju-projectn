@@ -3,7 +3,29 @@ import { HybridHeader } from "@/components/HybridHeader";
 import { HybridFooter } from "@/components/HybridFooter";
 import { PurchaseTickerBar } from "@/components/PurchaseTickerBar";
 import { CheckoutFlowClient } from "@/components/CheckoutFlowClient";
-import { HYBRID_PRODUCTS, getHybridProduct } from "@/lib/hybrid-catalog";
+import { HYBRID_PRODUCTS, getHybridProduct, type HybridProduct } from "@/lib/hybrid-catalog";
+import { getReportCategoryConfig } from "@/lib/report-categories";
+import type { ReportTocSummary } from "@/components/PaidPreviewTeaser";
+
+/* 결제 직전 목차 요약 — 실제 리포트 아웃라인에서 서버에서만 뽑아 작은 요약만 내려보낸다 */
+function buildToc(product: HybridProduct): ReportTocSummary | null {
+  if (product.isFree || !product.backendSlug) return null;
+  const cfg = getReportCategoryConfig(
+    { slug: product.backendSlug },
+    product.isAdult ? { report_theme: "adult-19" } : undefined
+  );
+  const map = new Map<number, ReportTocSummary["chapters"][number]>();
+  for (const sec of cfg.outline) {
+    const ch = map.get(sec.part_no) || { no: sec.part_no, title: sec.part_title, count: 0, sections: [] };
+    ch.count += 1;
+    if (ch.sections.length < 3) ch.sections.push(sec.section_title);
+    map.set(sec.part_no, ch);
+  }
+  return {
+    totalSections: cfg.outline.length,
+    chapters: Array.from(map.values()).sort((a, b) => a.no - b.no),
+  };
+}
 
 export function generateStaticParams() {
   return Object.keys(HYBRID_PRODUCTS).map((slug) => ({ slug }));
@@ -130,7 +152,7 @@ export default async function ProductPage({
         </div>
 
         {/* Interactive Saju Form + Instant Manse + Real PortOne V1 Checkout */}
-        <CheckoutFlowClient product={product} />
+        <CheckoutFlowClient product={product} toc={buildToc(product)} />
       </main>
 
       <HybridFooter />

@@ -15,7 +15,8 @@ import {
   writePendingPayment,
 } from "@/lib/browser-supabase";
 import { MansePreviewCard, type SajuCalcPayload } from "./MansePreviewCard";
-import { getMetaAttribution, trackMetaEvent } from "@/lib/meta-pixel";
+import { PaidPreviewTeaser, ReportPagesPeek, type ReportTocSummary } from "./PaidPreviewTeaser";
+import { getMetaAttribution, trackMetaCustom, trackMetaEvent } from "@/lib/meta-pixel";
 
 interface PersonForm {
   birthDate: string; // YYYY.MM.DD
@@ -409,7 +410,13 @@ function PersonInputGroup({
   );
 }
 
-export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
+export function CheckoutFlowClient({
+  product,
+  toc,
+}: {
+  product: HybridProduct;
+  toc?: ReportTocSummary | null;
+}) {
   const [person, setPerson] = useState<PersonForm>(() => DEFAULT_PERSON("여"));
   const [partner, setPartner] = useState<PersonForm>(() => DEFAULT_PERSON("남"));
   const [qcat, setQcat] = useState<string>(product.defaultQcat);
@@ -435,6 +442,7 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
     amount_krw: number;
     discount_krw: number;
   } | null>(null);
+  const [couponOpen, setCouponOpen] = useState(false);
   const [paying, setPaying] = useState(false);
   const [payStatus, setPayStatus] = useState("");
   const [pendingExists, setPendingExists] = useState(false);
@@ -625,10 +633,50 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
     }
   };
 
+  // 결제 이탈 원인 측정: 픽셀 커스텀 이벤트 + 서버 텔레그램(기존 오류 알림 경로)
+  const reportCheckoutFail = (stage: string, message: string) => {
+    trackMetaCustom("CheckoutFail", {
+      stage,
+      reason: message.slice(0, 100),
+      content_name: product.title,
+      content_ids: [product.slug],
+      value: Number(finalPrice || 0),
+      currency: "KRW",
+    });
+    try {
+      const a = getMetaAttribution();
+      fetch("/api/checkout-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        keepalive: true,
+        body: JSON.stringify({
+          stage,
+          message: message.slice(0, 300),
+          product: product.slug,
+          utm: [a.utm_source, a.utm_campaign, a.utm_content].filter(Boolean).join(" / "),
+        }),
+      }).catch(() => {});
+    } catch {
+      // never block UX on analytics error
+    }
+  };
+
+  const handleCheckoutClick = () => {
+    trackMetaEvent("AddToCart", {
+      content_name: product.title,
+      content_ids: [product.slug],
+      content_type: "product",
+      value: Number(finalPrice || 0),
+      currency: "KRW",
+    });
+    handlePortOneCheckout();
+  };
+
   const handlePortOneCheckout = async () => {
     if (!product.backendSlug) return;
     setPayStatus("");
 
+    let stage = "input_invalid";
     try {
       const effectiveQuestion = product.isAdult
         ? question.trim()
@@ -649,6 +697,7 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
       const email = guestEmail.trim().toLowerCase();
       if (isGuest && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         setPayStatus("리포트를 받아보실 이메일 주소를 정확히 입력해 주세요.");
+        reportCheckoutFail("email_invalid", email ? "이메일 형식 오류" : "이메일 미입력");
         return;
       }
 
@@ -656,6 +705,7 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
 
       // Existing 0원 test bypass for owner's test email (exact match to saju.html!)
       if (isGuest && email === "lovemk0618@naver.com") {
+        stage = "test_order";
         setPayStatus("0원 테스트 주문을 생성하고 있습니다...");
         const testRes = await fetch("/api/test-guest-order", {
           method: "POST",
@@ -683,16 +733,18 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
       }
 
       // Real PortOne V1 Payment Flow (identical to saju.html!)
-      setPayStatus("포트원 V1 결제 모듈을 불러오는 중...");
+      stage = "module_load";
+      setPayStatus("결제 모듈을 불러오는 중...");
       await ensurePortOneLoaded();
       if (!window.IMP?.request_pay) {
-        throw new Error("포트원 V1 결제 모듈을 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.");
+        throw new Error("결제 모듈을 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.");
       }
 
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
 
       const attribution = getMetaAttribution();
+      stage = "prepare";
       setPayStatus("결제 주문을 준비하는 중...");
       const prepRes = await fetch("/api/payment/prepare", {
         method: "POST",
@@ -724,6 +776,7 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
       });
       setPendingExists(true);
 
+      stage = "pay_window";
       setPayStatus("카드 결제창을 여는 중...");
       trackMetaEvent(
         "InitiateCheckout",
@@ -757,8 +810,9 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
         );
       });
 
+      stage = "pay_no_uid";
       if (!payRsp?.imp_uid) {
-        throw new Error("포트원 결제번호(imp_uid)를 받지 못했습니다.");
+        throw new Error("결제번호(imp_uid)를 받지 못했습니다.");
       }
 
       writePendingPayment({
@@ -770,6 +824,7 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
         created_at: new Date().toISOString(),
       });
 
+      stage = "complete";
       setPayStatus("결제 승인 확인 및 리포트 생성을 시작합니다...");
       const compRes = await fetch("/api/payment/complete", {
         method: "POST",
@@ -806,7 +861,9 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
         comp.guest_token || prep.guest_token
       )}`;
     } catch (err: unknown) {
-      setPayStatus(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setPayStatus(msg);
+      reportCheckoutFail(stage, msg);
     } finally {
       setPaying(false);
     }
@@ -822,6 +879,12 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
 
   const finalPrice = appliedCoupon ? appliedCoupon.amount_krw : product.price;
   const ilganMeta = previewCalc ? ILGAN_TAGS[previewCalc.ilgan] || ILGAN_TAGS["갑"] : null;
+  const loveFocused =
+    Boolean(product.isAdult) ||
+    product.requiresPartner ||
+    product.slug === "love-destiny" ||
+    product.slug === "marriage-book";
+  const teaserKeywords = ilganMeta ? (loveFocused ? ilganMeta.loveTags : ilganMeta.stickerTags) : [];
 
   return (
     <div>
@@ -915,13 +978,25 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
             gap: 20,
           }}
         >
-          <MansePreviewCard
-            calc={previewCalc}
-            title={product.requiresPartner ? "본인(A) 정밀 만세력 원국표" : "내 정밀 만세력 사주 원국표"}
-          />
+          {/* 유료 상품: 큰 비주얼 + 한눈 결과 카드 + 리포트 본문 맛보기(흐림) */}
+          {!product.isFree && (
+            <PaidPreviewTeaser
+              product={product}
+              calc={previewCalc}
+              partnerCalc={partnerCalc}
+              keywords={teaserKeywords}
+              toc={toc}
+            />
+          )}
 
-          {partnerCalc && (
-            <MansePreviewCard calc={partnerCalc} title="상대방(B) 정밀 만세력 원국표" />
+          {/* 무료 상품은 기존처럼 원국표를 먼저 보여준다 */}
+          {product.isFree && (
+            <>
+              <MansePreviewCard calc={previewCalc} title="내 정밀 만세력 사주 원국표" />
+              {partnerCalc && (
+                <MansePreviewCard calc={partnerCalc} title="상대방(B) 정밀 만세력 원국표" />
+              )}
+            </>
           )}
 
           {/* 19+ Adult Chemistry Free Teaser (when product.isAdult) */}
@@ -1035,6 +1110,43 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
               })()}
             </div>
           )}
+
+          {/* 유료 상품: 한자 원국표는 접어 둔다 */}
+          {!product.isFree && (
+            <details
+              style={{
+                borderRadius: 14,
+                background: "#141417",
+                border: "1px solid rgba(255,255,255,0.12)",
+                overflow: "hidden",
+              }}
+            >
+              <summary
+                style={{
+                  padding: "13px 16px",
+                  fontSize: 14,
+                  fontWeight: 700,
+                  color: "#e4e4e7",
+                  cursor: "pointer",
+                }}
+              >
+                📜 내 정밀 만세력 원국표 자세히 보기
+                <span style={{ fontSize: 12, color: "#a1a1aa", fontWeight: 500 }}> (지역시 보정)</span>
+              </summary>
+              <div style={{ display: "flex", flexDirection: "column", gap: 14, padding: "0 10px 12px" }}>
+                <MansePreviewCard
+                  calc={previewCalc}
+                  title={product.requiresPartner ? "본인(A) 정밀 만세력 원국표" : "내 정밀 만세력 사주 원국표"}
+                />
+                {partnerCalc && (
+                  <MansePreviewCard calc={partnerCalc} title="상대방(B) 정밀 만세력 원국표" />
+                )}
+              </div>
+            </details>
+          )}
+
+          {/* 결제 직전: 실제 PDF 페이지 + 목차 요약 */}
+          {!product.isFree && product.backendSlug && <ReportPagesPeek product={product} toc={toc} />}
 
           {/* Free Experience Cards */}
           {product.isFree && ilganMeta && (
@@ -1374,7 +1486,25 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
                 </div>
               )}
 
-              {/* Real Coupon Box (/api/payment/quote) */}
+              {/* Real Coupon Box (/api/payment/quote) — 접어 두고 필요할 때만 연다 */}
+              {!couponOpen && !appliedCoupon ? (
+                <button
+                  type="button"
+                  onClick={() => setCouponOpen(true)}
+                  style={{
+                    alignSelf: "flex-start",
+                    padding: 0,
+                    border: 0,
+                    background: "none",
+                    color: "#a1a1aa",
+                    fontSize: 13,
+                    textDecoration: "underline",
+                    cursor: "pointer",
+                  }}
+                >
+                  쿠폰이 있으신가요?
+                </button>
+              ) : (
               <div className="sl-field">
                 <label className="sl-label">할인 쿠폰 (선택)</label>
                 <div style={{ display: "flex", gap: 8 }}>
@@ -1410,6 +1540,7 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
                   </div>
                 )}
               </div>
+              )}
 
               {/* Price Summary */}
               <div
@@ -1446,12 +1577,12 @@ export function CheckoutFlowClient({ product }: { product: HybridProduct }) {
               <button
                 type="button"
                 disabled={paying}
-                onClick={handlePortOneCheckout}
+                onClick={handleCheckoutClick}
                 className="sl-pay-btn"
               >
                 {paying
                   ? "결제 처리 중..."
-                  : `${finalPrice.toLocaleString("ko-KR")}원 카드 결제하기 (PortOne)`}
+                  : `${finalPrice.toLocaleString("ko-KR")}원 결제하고 리포트 받기`}
               </button>
 
               {pendingExists && (

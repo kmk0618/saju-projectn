@@ -77,7 +77,7 @@ export function getMetaAttribution(): MetaAttribution {
 }
 
 export function trackMetaEvent(
-  eventName: "PageView" | "ViewContent" | "Lead" | "InitiateCheckout" | "Purchase",
+  eventName: "PageView" | "ViewContent" | "Lead" | "AddToCart" | "InitiateCheckout" | "Purchase",
   params?: Record<string, unknown>,
   eventId?: string
 ) {
@@ -90,6 +90,16 @@ export function trackMetaEvent(
     } else {
       window.fbq("track", eventName);
     }
+  } catch {
+    // never block UX on analytics error
+  }
+}
+
+/** 표준 이벤트가 아닌 커스텀 이벤트 (예: CheckoutFail) — fbq("trackCustom") */
+export function trackMetaCustom(eventName: string, params?: Record<string, unknown>) {
+  if (typeof window === "undefined" || typeof window.fbq !== "function") return;
+  try {
+    window.fbq("trackCustom", eventName, params || {});
   } catch {
     // never block UX on analytics error
   }
