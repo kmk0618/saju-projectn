@@ -1645,8 +1645,18 @@ async function runGenerationSlice(
     });
 
     if (state.done) {
-      const finalRepair = await repairCoupleFinalAuditIfNeeded(sb, report, config, narrative, currentJson);
-      if (finalRepair.repaired) {
+      let finalRepair = await repairCoupleFinalAuditIfNeeded(sb, report, config, narrative, currentJson);
+      // 마지막 점검에 걸린 섹션은 새 슬라이스로 넘기지 않고 시간이 남으면 여기서 바로 동시에 다시 쓴다(슬라이스 재시작·재초기화 시간 절약).
+      while (finalRepair.repaired && Date.now() - startedAt < 180_000) {
+        const specs = config.outline.filter((s) => finalRepair.sections.includes(s.section_no));
+        await Promise.all(specs.map((spec) => runOne(spec).catch((e: any) => {
+          failures.push(`S${spec.section_no}/FINAL:${e?.message || String(e)}`);
+        })));
+        await progressSerial;
+        if (await sectionCount(sb, report.id, config.outline.length) < config.outline.length) break;
+        finalRepair = await repairCoupleFinalAuditIfNeeded(sb, report, config, narrative, currentJson);
+      }
+      if (finalRepair.repaired || await sectionCount(sb, report.id, config.outline.length) < config.outline.length) {
         continueWork = true;
         return { ready: false };
       }
