@@ -1598,7 +1598,19 @@ async function runGenerationSlice(
         try {
           await runOne(spec);
         } catch (e: any) {
-          failures.push(`S${spec.section_no}/W${workerNo}:${e?.message || String(e)}`);
+          const msg = e?.message || String(e);
+          // 출력 깨짐·빈 응답·시간 초과는 일시적이라 같은 슬라이스에서 한 번 바로 다시 쓴다(다음 디스패치까지 수 분 대기 방지).
+          const transient = /ANTHROPIC_OUTPUT_PARSE_FAILED|ANTHROPIC_EMPTY_OUTPUT|ANTHROPIC_TIMEOUT|ANTHROPIC_STREAM_ERROR/.test(msg);
+          if (transient && Date.now() - startedAt < WORK_START_CUTOFF_MS + 60_000) {
+            try {
+              await runOne(spec);
+              continue;
+            } catch (e2: any) {
+              failures.push(`S${spec.section_no}/W${workerNo}:${e2?.message || String(e2)}`);
+              continue;
+            }
+          }
+          failures.push(`S${spec.section_no}/W${workerNo}:${msg}`);
           // 실패 SECTION 하나 때문에 worker 전체를 멈추지 않고 바로 다음 SECTION을 진행한다.
         }
       }

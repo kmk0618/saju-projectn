@@ -5,7 +5,8 @@ export function jobDecision(job: ReportJob, result: { ready?: boolean; error?: s
   const failures = result.error ? job.failure_count + 1 : 0;
   const failed = !!result.permanent || failures >= 6 || job.dispatch_count >= 60;
   const status = result.ready ? "completed" : failed ? "failed" : "queued";
-  const delay = result.busy ? 7 * 60_000 : result.error ? Math.min(15 * 60_000, 60_000 * 2 ** Math.min(failures - 1, 4)) : 0;
+  // busy = 다른 슬라이스가 작업 중. 그 슬라이스가 끊겨도 빨리 이어받도록 2분 뒤 다시 확인한다.
+  const delay = result.busy ? 2 * 60_000 :result.error ? Math.min(15 * 60_000, 60_000 * 2 ** Math.min(failures - 1, 4)) : 0;
   return { status, failure_count: failures, next_attempt_at: new Date(now + delay).toISOString(),
     last_error: result.ready ? null : result.error?.slice(0, 2000) || (failed ? "GENERATION_RETRY_LIMIT" : null), updated_at: new Date(now).toISOString() };
 }

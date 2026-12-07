@@ -40,7 +40,7 @@ await test('durable queue backs off, stops after six failures, and preserves com
   assert.equal(jobDecision({...job,dispatch_count:60},{},0).status,'failed');
   assert.equal(jobDecision({...job,dispatch_count:60,failure_count:5},{ready:true},0).status,'completed');
   assert.equal(jobDecision({...job,failure_count:4},{},0).failure_count,0);
-  assert.equal(Date.parse(jobDecision(job,{busy:true},0).next_attempt_at),420000);
+  assert.equal(Date.parse(jobDecision(job,{busy:true},0).next_attempt_at),120000);
   assert.equal(jobDecision(job,{permanent:true},0).status,'failed');
 });
 await test('dispatch claim rejects forged, expired, replayed and competing requests',async()=>{
